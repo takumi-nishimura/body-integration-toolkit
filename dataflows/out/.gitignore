@@ -1,0 +1,24 @@
+/mock.dora-session.yaml
+
+/dual_xarm7_mujoco.dora-session.yaml
+
+/participant_dual_mujoco.dora-session.yaml
+
+/participant_replacement_mujoco.dora-session.yaml
+
+/participant_dual_acceptance_mujoco.dora-session.yaml
+
+/participant_replacement_acceptance_mujoco.dora-session.yaml
+
+/dual_xarm7_mujoco_b_alternate.dora-session.yaml
+
+/dual_xarm7_mujoco_fusion_replace.dora-session.yaml
+
+/mock_b_alternate.dora-session.yaml
+
+/dual_xarm7_mujoco_keyboard_a.dora-session.yaml
+
+/dual_xarm7_mujoco_replay.dora-session.yaml
+
+# Generated per-run node logs
+/*/log_*.jsonl

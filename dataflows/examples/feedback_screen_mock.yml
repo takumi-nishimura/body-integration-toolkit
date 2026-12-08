@@ -1,0 +1,72 @@
+env:
+  BIT_CONFIG: configs/experiments/dual_xarm7_demo.yaml
+nodes:
+- id: experiment
+  path: ../../nodes/experiment.py
+  inputs:
+    receipt: controller/control_receipt
+  outputs:
+  - trial_control
+- id: input_a
+  path: ../../nodes/sources/scripted.py
+  args: A
+  inputs:
+    trial_control: experiment/trial_control
+  outputs:
+  - participant_pose
+- id: input_b
+  path: ../../nodes/sources/scripted.py
+  args: B
+  inputs:
+    trial_control: experiment/trial_control
+  outputs:
+  - participant_pose
+- id: align
+  path: ../../nodes/align.py
+  inputs:
+    trial_control: experiment/trial_control
+    participant_pose_a: input_a/participant_pose
+    participant_pose_b: input_b/participant_pose
+  outputs:
+  - aligned_input
+- id: controller
+  path: ../../nodes/controllers/weighted_fusion.py
+  inputs:
+    aligned_input: align/aligned_input
+    body_result: backend/body_result
+    record_receipt: recorder/record_receipt
+  outputs:
+  - control_receipt
+  - fusion_candidate
+  - body_request
+  - record
+- id: backend
+  path: ../../nodes/backends/mock.py
+  inputs:
+    body_request: controller/body_request
+  outputs:
+  - body_result
+  - body_state
+  - camera_frame
+- id: recorder
+  path: ../../nodes/recorder.py
+  inputs:
+    record: controller/record
+    camera_frame: backend/camera_frame
+  outputs:
+  - record_receipt
+- id: monitor
+  path: ../../nodes/monitor.py
+  inputs:
+    fusion_candidate: controller/fusion_candidate
+    body_result: backend/body_result
+    body_state: backend/body_state
+    control_receipt: controller/control_receipt
+  outputs: []
+- id: feedback_screen_a
+  path: ../../nodes/feedback/screen.py
+  args: A --camera head_center --headless
+  inputs:
+    camera_frame: backend/camera_frame
+    body_state: backend/body_state
+  outputs: []
