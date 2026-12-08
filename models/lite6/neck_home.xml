@@ -1,0 +1,35 @@
+<mujoco model="lite6 fixed neck">
+  <compiler meshdir="assets/visual"/>
+
+  <asset>
+    <material name="white" rgba="1 1 1 1"/>
+    <material name="silver" rgba=".753 .753 .753 1"/>
+    <mesh name="neck_link_base" file="link_base.stl"/>
+    <mesh name="neck_link1" file="link1.stl"/>
+    <mesh name="neck_link2" file="link2.stl"/>
+    <mesh name="neck_link3" file="link3.stl"/>
+    <mesh name="neck_link4" file="link4.stl"/>
+    <mesh name="neck_link5" file="link5.stl"/>
+    <mesh name="neck_link6" file="link6.stl"/>
+  </asset>
+
+  <default>
+    <default class="fixed_visual">
+      <geom type="mesh" group="2" contype="0" conaffinity="0" mass="0"/>
+    </default>
+  </default>
+
+  <worldbody>
+    <body name="neck_base" childclass="fixed_visual">
+      <!-- Link poses are the upstream lite6.xml camera-mount pose flattened into the base frame. -->
+      <geom name="link_base_visual" mesh="neck_link_base" material="white"/>
+      <geom name="link1_visual" mesh="neck_link1" material="white" pos="0 0 0.2435" quat="1 0 0 0"/>
+      <geom name="link2_visual" mesh="neck_link2" material="white" pos="0 0 0.2435" quat="-0.522115025164 0.522115025164 0.476860462293 0.476860462293"/>
+      <geom name="link3_visual" mesh="neck_link3" material="white" pos="0.0181013628811 0 0.442879990626" quat="0.703194707235 0.703189611818 -0.0743014917428 0.0743025024652"/>
+      <geom name="link4_visual" mesh="neck_link4" material="white" pos="0.1507493279 -1.40734892523e-06 0.238478842208" quat="1.49342600046e-06 0.994463888962 9.37594767403e-07 0.105078892014"/>
+      <geom name="link5_visual" mesh="neck_link5" material="white" pos="0.1507493279 -1.40734892523e-06 0.238478842208" quat="-0.635542598909 0.635544131146 0.309976194321 0.30997422682"/>
+      <geom name="link6_visual" mesh="neck_link6" material="silver" pos="0.2 -1.45283975734e-06 0.2" quat="1.08345527682e-06 0.898794046298 1.39123320473e-06 0.438371146788"/>
+      <site name="attachment_site" pos="0.2 -1.45283975734e-06 0.2" quat="1.08345527682e-06 0.898794046298 1.39123320473e-06 0.438371146788" group="4" size="0.001" rgba="0.5 0.5 0.5 0.3"/>
+    </body>
+  </worldbody>
+</mujoco>

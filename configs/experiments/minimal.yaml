@@ -1,0 +1,17 @@
+id: minimal
+body: ../bodies/left_xarm7.yaml
+control_condition: previous_target_10ms
+ticks_per_episode: 80
+episodes:
+- id: solo
+  weights:
+    A: 1
+- id: shared
+  weights:
+    A: 0.5
+    B: 0.5
+participants:
+  A:
+    input_profile: tracking_probe_x
+  B:
+    input_profile: tracking_probe_z

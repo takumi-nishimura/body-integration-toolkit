@@ -1,0 +1,27 @@
+id: keyboard_synthetic
+body: ../bodies/dual_xarm7.yaml
+control_condition: previous_target_10ms
+episodes:
+- id: shared
+  weights:
+    A: 3
+    B: 1
+  target_weights:
+    right_arm:
+      A: 1
+      B: 3
+participants:
+  A:
+    input_profile: keyboard_teleoperator
+  B:
+    source:
+      type: scripted
+      trajectory_ticks: 201
+      translation_m:
+      - 0
+      - 0.02
+      - 0
+      rotation_vector_rad:
+      - 0
+      - 0
+      - 0

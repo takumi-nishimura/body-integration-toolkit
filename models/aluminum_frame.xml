@@ -1,0 +1,51 @@
+<mujoco model="reconstructed aluminum frame">
+  <!-- Box extrusions reconstructed in docs/frame-geometry.md. Sizes are half extents. -->
+  <asset>
+    <material name="aluminum" rgba="0.62 0.65 0.68 1" specular="0.45" shininess="0.30"/>
+  </asset>
+
+  <default>
+    <geom type="box" material="aluminum" contype="1" conaffinity="1"/>
+  </default>
+
+  <worldbody>
+    <geom name="base_long_x_-1" pos="0 -0.28 0.02" size="0.3 0.02 0.02"/>
+    <geom name="base_long_x_+1" pos="0 0.28 0.02" size="0.3 0.02 0.02"/>
+    <geom name="base_short_y_-1" pos="-0.28 0 0.02" size="0.02 0.26 0.02"/>
+    <geom name="base_short_y_+1" pos="0.28 0 0.02" size="0.02 0.26 0.02"/>
+    <geom name="base_reinforcement_x_y-1" pos="0 -0.083 0.02" size="0.3 0.02 0.02"/>
+    <geom name="base_reinforcement_x_y+1" pos="0 0.083 0.02" size="0.3 0.02 0.02"/>
+    <geom name="tower_post_x-1_y-1" pos="-0.083 -0.083 0.59" size="0.02 0.02 0.55"/>
+    <geom name="tower_post_x-1_y+1" pos="-0.083 0.083 0.59" size="0.02 0.02 0.55"/>
+    <geom name="tower_post_x+1_y-1" pos="0.083 -0.083 0.59" size="0.02 0.02 0.55"/>
+    <geom name="tower_post_x+1_y+1" pos="0.083 0.083 0.59" size="0.02 0.02 0.55"/>
+    <geom name="tower_ring1_x_face_y-1" pos="0 -0.083 0.25" size="0.063 0.02 0.02"/>
+    <geom name="tower_ring1_x_face_y+1" pos="0 0.083 0.25" size="0.063 0.02 0.02"/>
+    <geom name="tower_ring1_y_face_x-1" pos="-0.083 0 0.25" size="0.02 0.063 0.02"/>
+    <geom name="tower_ring1_y_face_x+1" pos="0.083 0 0.25" size="0.02 0.063 0.02"/>
+    <geom name="tower_ring2_x_face_y-1" pos="0 -0.083 0.6" size="0.063 0.02 0.02"/>
+    <geom name="tower_ring2_x_face_y+1" pos="0 0.083 0.6" size="0.063 0.02 0.02"/>
+    <geom name="tower_ring2_y_face_x-1" pos="-0.083 0 0.6" size="0.02 0.063 0.02"/>
+    <geom name="tower_ring2_y_face_x+1" pos="0.083 0 0.6" size="0.02 0.063 0.02"/>
+    <geom name="tower_ring3_x_face_y-1" pos="0 -0.083 0.95" size="0.063 0.02 0.02"/>
+    <geom name="tower_ring3_x_face_y+1" pos="0 0.083 0.95" size="0.063 0.02 0.02"/>
+    <geom name="tower_ring3_y_face_x-1" pos="-0.083 0 0.95" size="0.02 0.063 0.02"/>
+    <geom name="tower_ring3_y_face_x+1" pos="0.083 0 0.95" size="0.02 0.063 0.02"/>
+    <geom name="upper_bottom_y_member_x-1" pos="-0.1185 0 1.16" size="0.02 0.103 0.02"/>
+    <geom name="upper_bottom_y_member_x+1" pos="0.1185 0 1.16" size="0.02 0.103 0.02"/>
+    <geom name="upper_bottom_x_member_y-1" pos="0 -0.123 1.16" size="0.0985 0.02 0.02"/>
+    <geom name="upper_bottom_x_member_y+1" pos="0 0.123 1.16" size="0.0985 0.02 0.02"/>
+    <geom name="upper_top_y_member_x-1" pos="-0.1185 0 1.326" size="0.02 0.103 0.02"/>
+    <geom name="upper_top_y_member_x+1" pos="0.1185 0 1.326" size="0.02 0.103 0.02"/>
+    <geom name="upper_top_x_member_y-1" pos="0 -0.123 1.326" size="0.0985 0.02 0.02"/>
+    <geom name="upper_top_x_member_y+1" pos="0 0.123 1.326" size="0.0985 0.02 0.02"/>
+    <geom name="upper_corner_x-1_y-1" pos="-0.1185 -0.123 1.243" size="0.02 0.02 0.063"/>
+    <geom name="upper_corner_x-1_y+1" pos="-0.1185 0.123 1.243" size="0.02 0.02 0.063"/>
+    <geom name="upper_corner_x+1_y-1" pos="0.1185 -0.123 1.243" size="0.02 0.02 0.063"/>
+    <geom name="upper_corner_x+1_y+1" pos="0.1185 0.123 1.243" size="0.02 0.02 0.063"/>
+    <geom name="brace_frontback_left" pos="0.1715 0.083 0.140616847" size="0.02 0.02 0.134" quat="0.935647368 0 -0.352936258 0"/>
+    <geom name="brace_frontback_right" pos="-0.1715 -0.083 0.140616847" size="0.02 0.02 0.134" quat="0.935647368 0 0.352936258 0"/>
+    <geom name="brace_leftright_front" pos="0.083 0.1715 0.140616847" size="0.02 0.02 0.134" quat="0.935647368 0.352936258 0 0"/>
+    <geom name="brace_leftright_back" pos="-0.083 -0.1715 0.140616847" size="0.02 0.02 0.134" quat="0.935647368 -0.352936258 0 0"/>
+  </worldbody>
+</mujoco>

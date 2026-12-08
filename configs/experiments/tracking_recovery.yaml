@@ -1,0 +1,30 @@
+id: tracking_recovery
+body: ../bodies/left_xarm7.yaml
+control_condition: previous_target_10ms
+ticks_per_episode: 80
+episodes:
+- id: loss_and_rearm
+  weights:
+    A: 0.5
+    B: 0.5
+  events:
+  - tick: 10
+    kind: tracking_lost
+    operator: B
+    targets:
+    - left_arm
+  - tick: 16
+    kind: tracking_found
+    operator: B
+    targets:
+    - left_arm
+  - tick: 20
+    kind: rearm
+    targets:
+    - left_arm
+    reason: tracking_confirmed
+participants:
+  A:
+    input_profile: tracking_probe_x
+  B:
+    input_profile: tracking_probe_z

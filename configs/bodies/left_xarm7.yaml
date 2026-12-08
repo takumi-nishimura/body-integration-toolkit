@@ -1,0 +1,5 @@
+id: left_xarm7
+physical_configuration: frame_neck_camera_left_xarm7
+components:
+  - physical_ref: left_arm
+  - physical_ref: neck

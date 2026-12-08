@@ -1,0 +1,20 @@
+id: xarm7
+source: https://github.com/google-deepmind/mujoco_menagerie/blob/71f066ad0be9cd271f7ed58c030243ef157af9f4/ufactory_xarm7/xarm7_nohand.xml
+revision: 71f066ad0be9cd271f7ed58c030243ef157af9f4
+base_frame: link_base
+tcp_frame: attachment_site
+joint_names: [joint1, joint2, joint3, joint4, joint5, joint6, joint7]
+gripper:
+  id: ufactory_xarm_gripper
+  source: https://github.com/google-deepmind/mujoco_menagerie/blob/71f066ad0be9cd271f7ed58c030243ef157af9f4/ufactory_xarm7/hand.xml
+  revision: 71f066ad0be9cd271f7ed58c030243ef157af9f4
+  mount_frame: link7
+  mount_position_m: [0, 0, 0]
+  mount_quaternion_wxyz: [0, 0, 0, 1]
+  command_space: opening_fraction
+  opening_unit: fraction_of_xarm_gripper_driver_travel
+  opening_convention: 1_open_0_closed
+  driver_joint_names: [left_driver_joint, right_driver_joint]
+  driver_range_rad: [0, 0.85]
+  actuator_name: fingers_actuator
+  actuator_ctrl_range: [0, 255]

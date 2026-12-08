@@ -1,0 +1,6 @@
+id: lite6
+source: https://github.com/google-deepmind/mujoco_menagerie/blob/71f066ad0be9cd271f7ed58c030243ef157af9f4/ufactory_lite6/lite6.xml
+revision: 71f066ad0be9cd271f7ed58c030243ef157af9f4
+base_frame: link_base
+tcp_frame: attachment_site
+joint_names: [joint1, joint2, joint3, joint4, joint5, joint6]

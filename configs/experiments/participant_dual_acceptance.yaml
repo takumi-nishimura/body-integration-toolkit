@@ -1,0 +1,3 @@
+id: participant_dual_acceptance
+finite_variant_of: participant_dual.yaml
+finite_length: participant_acceptance

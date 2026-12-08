@@ -1,0 +1,25 @@
+<mujoco model="zed_mini_visual">
+  <asset>
+    <mesh name="housing" file="housing.stl" inertia="shell"/>
+    <mesh name="trim" file="trim.stl" inertia="shell"/>
+    <mesh name="rings" file="rings.stl" inertia="shell"/>
+    <mesh name="lenses" file="lenses.stl" inertia="shell"/>
+    <material name="case_finish" rgba="0.07 0.07 0.07 1" specular="0.24" shininess="0.20"/>
+    <material name="metal_finish" rgba="0.79 0.82 0.93 1" specular="0.65" shininess="0.45"/>
+    <material name="ring_finish" rgba="1 1 0 1" specular="0.45" shininess="0.35"/>
+    <material name="lens_finish" rgba="0.22 0.22 0.22 1" specular="0.85" shininess="0.80"/>
+  </asset>
+  <default>
+    <default class="appearance">
+      <geom type="mesh" group="5" contype="0" conaffinity="0" mass="0"/>
+    </default>
+  </default>
+  <worldbody>
+    <body name="optical_midpoint" childclass="appearance">
+      <geom name="housing" mesh="housing" material="case_finish"/>
+      <geom name="trim" mesh="trim" material="metal_finish"/>
+      <geom name="rings" mesh="rings" material="ring_finish"/>
+      <geom name="lenses" mesh="lenses" material="lens_finish"/>
+    </body>
+  </worldbody>
+</mujoco>

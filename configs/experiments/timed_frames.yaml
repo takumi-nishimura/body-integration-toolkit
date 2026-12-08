@@ -1,0 +1,103 @@
+id: timed_frames
+body: ../bodies/dual_xarm7.yaml
+control_condition: previous_target_10ms
+ticks_per_episode: 48
+clocks:
+  session: synthetic_session
+  mappings:
+    tracker_a:
+      offset_ns: -1000000
+      drift: 1.0e-06
+      uncertainty_ns: 500
+      valid_start_ns: -10000000
+      valid_end_ns: 1000000000
+      revision: tracker-sync-r1
+frames:
+  dynamic:
+  - parent_frame: avatar/torso
+    child_frame: input/A/left_arm/base
+    pose:
+      position:
+      - 0
+      - 0
+      - 0
+      quaternion_xyzw:
+      - 0
+      - 0
+      - 0.7071067811865476
+      - 0.7071067811865476
+    authority: calibration/operator_a
+    revision: a-left-mount-r1
+    time_ns: 0
+    available_time_ns: 0
+    valid_start_ns: 0
+  - parent_frame: avatar/torso
+    child_frame: input/A/right_arm/base
+    pose:
+      position:
+      - 0
+      - 0
+      - 0
+      quaternion_xyzw:
+      - 0
+      - 0
+      - 0.7071067811865476
+      - 0.7071067811865476
+    authority: calibration/operator_a
+    revision: a-right-mount-r1
+    time_ns: 0
+    available_time_ns: 0
+    valid_start_ns: 0
+episodes:
+- id: rebase_scope
+  weights:
+    A: 0.5
+    B: 0.5
+  events:
+  - tick: 20
+    kind: rebase
+    operator: A
+    targets:
+    - left_arm
+    revision: a-left-mount-r2
+    pose:
+      position:
+      - 0.01
+      - 0
+      - 0
+      quaternion_xyzw:
+      - 0
+      - 0
+      - 0.7071067811865476
+      - 0.7071067811865476
+participants:
+  A:
+    source:
+      type: scripted
+      trajectory_ticks: 80
+      translation_m:
+      - 0.03
+      - 0
+      - 0
+      rotation_vector_rad:
+      - 0
+      - 0
+      - 0
+      frame:
+        reference: input/A/{target}/base
+        target: input/A/{target}/controller
+      timing:
+        source_clock: tracker_a
+        available_clock: tracker_a
+  B:
+    source:
+      type: scripted
+      trajectory_ticks: 80
+      translation_m:
+      - 0
+      - 0.02
+      - 0
+      rotation_vector_rad:
+      - 0
+      - 0
+      - 0

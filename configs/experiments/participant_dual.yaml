@@ -1,0 +1,19 @@
+id: participant_dual
+body: ../bodies/dual_xarm7.yaml
+control_condition: participant_previous_target_10ms
+capture_every_ticks: 20
+episodes:
+- id: shared
+  task: two-participant dual-arm shared control
+  weights:
+    A: 3
+    B: 1
+  target_weights:
+    right_arm:
+      A: 1
+      B: 3
+participants:
+  A:
+    input_profile: dual_participant_a
+  B:
+    input_profile: dual_participant_b

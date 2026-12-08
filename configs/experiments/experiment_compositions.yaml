@@ -1,0 +1,83 @@
+control_conditions:
+  previous_target_10ms:
+    period_ns: 10000000
+    control:
+      mode: previous_target
+      max_age_ns: 20000000
+      max_interval_ns: 30000000
+      max_rotation_rad: 0.1
+      max_step_m: 0.004
+  participant_previous_target_10ms:
+    period_ns: 10000000
+    control:
+      mode: previous_target
+      max_age_ns: 20000000
+      max_interval_ns: 30000000
+      max_rotation_rad: 0.05
+      max_step_m: 0.002
+  previous_target_20ms:
+    period_ns: 20000000
+    control:
+      mode: previous_target
+      max_age_ns: 40000000
+      max_interval_ns: 60000000
+      max_rotation_rad: 0.2
+      max_step_m: 0.008
+  participant_previous_target_40ms:
+    period_ns: 40000000
+    control:
+      mode: previous_target
+      max_age_ns: 80000000
+      max_interval_ns: 120000000
+      max_rotation_rad: 0.2
+      max_step_m: 0.008
+input_profiles:
+  keyboard_teleoperator:
+    teleoperator:
+      type: keyboard
+      linear_speed_m_s: 0.1
+      angular_speed_rad_s: 0.5
+      gripper_speed_fraction_s: 0.5
+  tracking_probe_x:
+    source:
+      type: scripted
+      translation_m:
+      - 0.04
+      - 0
+      - 0
+      rotation_vector_rad:
+      - 0
+      - 0
+      - 0.1
+  tracking_probe_z:
+    source:
+      type: scripted
+      translation_m:
+      - 0
+      - 0
+      - 0.04
+      rotation_vector_rad:
+      - 0
+      - -0.1
+      - 0
+  dual_participant_a:
+    teleoperator:
+      type: keyboard
+      linear_speed_m_s: 0.1
+      angular_speed_rad_s: 0.5
+  dual_participant_b:
+    teleoperator:
+      type: keyboard
+      linear_speed_m_s: 0.1
+      angular_speed_rad_s: 0.5
+      trajectory_ticks: 120
+      translation_m:
+      - 0.006
+      - 0.0
+      - 0.002
+      rotation_vector_rad:
+      - 0.0
+      - 0.0
+      - 0.01
+finite_lengths:
+  participant_acceptance: 120
