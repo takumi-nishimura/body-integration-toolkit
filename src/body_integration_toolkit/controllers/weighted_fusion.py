@@ -21,6 +21,7 @@ from ..workflow.sample_alignment import (
     SampleHistory,
     relative_rotation,
 )
+from ..body_safety import RETRIABLE_REJECTION_REASONS
 from ..contracts import Pose
 
 __all__ = ["Decision", "Sample", "WEIGHTED_FUSION", "WeightedFusion"]
@@ -263,7 +264,13 @@ class WeightedFusion:
                     "unknown": "send_unknown",
                     "not_sent": "send_not_sent",
                 }.get(outcome, "send_unconfirmed")
-                self._hold_reason = f"{base}:{reason}" if reason else base
+                # Operational boundary rejections clear the pending command
+                # without latching: the reference stays at the last accepted
+                # target and the next tick retries from fresh input.
+                if not (
+                    outcome == "rejected" and reason in RETRIABLE_REJECTION_REASONS
+                ):
+                    self._hold_reason = f"{base}:{reason}" if reason else base
             else:
                 self._accepted, self._accepted_target = pending, sent_target
             return True

@@ -13,6 +13,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from .backends.base import raise_or_note_cleanup
+from .body_safety import RETRIABLE_REJECTION_REASONS
 from .backends.batch import control_exception_payload, restore_control_interrupt
 from .backends.mock import MockBackend
 from .bodies.assets import BodyAssets, ensure_body_assets
@@ -1183,7 +1184,8 @@ class ControlEpisode:
                 self._accepted_targets[arm] = accepted
                 self._accepted_command_ids[arm] = command.command_id
             elif result.outcome == "rejected":
-                holds.append((arm, f"send_rejected:{reason}"))
+                if reason not in RETRIABLE_REJECTION_REASONS:
+                    holds.append((arm, f"send_rejected:{reason}"))
             elif result.outcome == "not_sent":
                 holds.append((arm, f"send_not_sent:{reason}"))
             else:

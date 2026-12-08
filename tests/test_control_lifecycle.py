@@ -346,6 +346,51 @@ def test_rejected_send_is_distinct_from_unknown_and_not_sent(monkeypatch, tmp_pa
     assert "send_rejected" in second["targets"]["right_arm"]["decision"]["reason"]
 
 
+def test_clearance_rejection_does_not_latch_and_operation_resumes(
+    monkeypatch, tmp_path
+):
+    class ClearanceRejectMock(MockBackend):
+        def __init__(self, arms, **kwargs):
+            super().__init__(arms, **kwargs)
+            self.rejects_remaining = 2
+
+        def send(self, target_id: str, target: Pose) -> SendResult:
+            if target_id == "right_arm" and self.rejects_remaining > 0:
+                self.rejects_remaining -= 1
+                return SendResult(None, "tcp_pose_xyzw", (), "path_clearance_violation")
+            return super().send(target_id, target)
+
+    ex = short_experiment(ticks=5)
+    backend = ClearanceRejectMock(ex.body.arms)
+    from body_integration_toolkit import runtime
+
+    def open_fake(experiment, backend_name, assets, **kwargs):
+        backend._clock_id = kwargs.get("clock_id", backend._clock_id)
+        backend._clock_epoch = kwargs.get("clock_epoch", backend._clock_epoch)
+        return backend
+
+    monkeypatch.setattr(runtime, "open_backend", open_fake)
+    run_session(
+        ex,
+        ex.episodes,
+        packets(ex, ex.episodes),
+        tmp_path / "session",
+        backend="mock",
+        assets=ROOT / "models/xarm7",
+    )
+    _, records = read_session(tmp_path / "session")
+    ticks = [r for r in records if r["type"] == "tick"]
+    right = [t["targets"]["right_arm"] for t in ticks]
+    # The first two rejections are operational boundary information: the arm is
+    # not latched, keeps issuing commands, and later sends are accepted again.
+    assert right[0]["command_result"]["outcome"] == "rejected"
+    assert right[0]["command_result"]["reason"] == "path_clearance_violation"
+    assert right[1]["command_result"]["outcome"] == "rejected"
+    assert all(t["decision"]["status"] != "HOLD" for t in right)
+    assert right[2]["command_result"]["outcome"] == "accepted"
+    assert right[3]["command_result"]["outcome"] == "accepted"
+
+
 def test_mock_and_mujoco_share_the_explicit_lifecycle_and_capability_contract():
     pytest.importorskip("mujoco")
     from body_integration_toolkit.bodies.configuration import load_body

@@ -13,6 +13,26 @@ from dataclasses import dataclass, field
 from math import isfinite
 
 
+"""Rejection reasons that describe operational boundaries rather than faults.
+
+A rejection carrying one of these reasons means "this motion cannot certify
+from the current state" — routine information when operating near a wall, a
+workspace edge, or deep geometric uncertainty. Retrying with fresh input is
+safe because every candidate is certified independently, so these rejections
+must not latch the arm. Any other rejection indicates a fault in the write or
+inspection path and still latches.
+"""
+RETRIABLE_REJECTION_REASONS = frozenset(
+    {
+        "path_clearance_violation",
+        "sweep_uncertainty_unresolved",
+        "configuration_check_budget_exhausted",
+        "batch_rejected_by_other_arm",
+        "tcp_outside_workspace_bounds",
+    }
+)
+
+
 @dataclass(frozen=True)
 class AxisAlignedBounds:
     """Inclusive axis-aligned TCP workspace bounds in the body root frame."""
