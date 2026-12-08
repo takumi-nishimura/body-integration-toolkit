@@ -1,0 +1,15 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Session recordings and measurement artifacts (regenerable)
+runs/
+
+# Third-party checkouts
+tools/lerobot/
+
+# OS
+.DS_Store

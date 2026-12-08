@@ -1,0 +1,47 @@
+[project]
+name = "body-integration-toolkit"
+version = "0.1.0.dev0"
+description = "Reproducible input fusion for shared robot and virtual bodies"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=1.26",
+    "pyyaml>=6",
+    "scipy>=1.13",
+]
+
+[project.scripts]
+body-integration = "body_integration_toolkit.cli:main"
+
+[project.optional-dependencies]
+sim = [
+    "glfw>=2.8,<3",
+    "mujoco>=3.3,<4",
+    "pillow>=10",
+]
+dora = [
+    "dora-rs==1.1.0",
+    "dora-rs-cli==1.1.0",
+    "pyarrow>=26.0.1",
+]
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "models/zed_mini"]
+addopts = "-ra"
+
+[tool.ruff]
+target-version = "py311"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+    "ty>=1.0.0",
+]
+
+[tool.ty.src]
+exclude = ["tools/lerobot", "runs/"]
