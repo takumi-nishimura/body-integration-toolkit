@@ -89,7 +89,24 @@ class XArmSafetyConfig:
     max_distance_queries: int = 4000
     gripper_motion_model: str = "fixed_at_snapshot"
 
+    # Bulk travel after a hand step typically takes 1-2 s. Residual creep is
+    # tested independently against each measured geom's 100 ms displacement budget.
+    settle_time_ns: int = 2_000_000_000
+    # The smallest measured geom budget (1.91 micrometres) divided by this
+    # window gives 0.0191 mm/s at 100 ms. A user speed cap can only tighten it.
+    bounded_window_ns: int = 100_000_000
+    max_finger_surface_speed_m_s: float | None = None
+
     def __post_init__(self) -> None:
+        if type(self.settle_time_ns) is not int or self.settle_time_ns < 0:
+            raise ValueError("settle_time_ns must be a nonnegative integer")
+        if type(self.bounded_window_ns) is not int or self.bounded_window_ns <= 0:
+            raise ValueError("bounded_window_ns must be a positive integer")
+        speed = self.max_finger_surface_speed_m_s
+        if speed is not None and (
+            isinstance(speed, bool) or not isfinite(speed) or speed <= 0
+        ):
+            raise ValueError("max_finger_surface_speed_m_s must be finite and positive")
         bounds = dict(self.tcp_bounds_m)
         if not bounds or any(not isinstance(k, str) or not k for k in bounds):
             raise ValueError("TCP bounds must be keyed by nonempty arm IDs")

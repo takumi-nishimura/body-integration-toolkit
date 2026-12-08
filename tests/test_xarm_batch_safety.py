@@ -251,7 +251,7 @@ def test_full_travel_envelope_is_more_conservative_than_fixed_snapshot(dual_mirr
         for i, pair in enumerate(geometry.pairs)
         if {pair.geom1, pair.geom2} == {pad1, pad2}
     )
-    assert geometry.pair_settled_bounds[pair_index] == pytest.approx(6.08e-6)
+    assert geometry.pair_settled_bounds[pair_index] == pytest.approx(9.74e-6 + 11.79e-6)
     assert envelope_result.status == "reject"
     pair = cast(dict[str, Any], envelope_result.evidence["collision_pair"])
     assert pair["kind"] == "arm_arm"
@@ -718,9 +718,10 @@ def test_planar_support_table_covers_all_gripper_envelopes_and_matches_world_bas
         # Include exact polygon edge-normal boundary directions in world frame.
         b0, b1 = ps.basis
         basis_mat = np.array([b0, b1], dtype=float)
-        edge_local = np.column_stack(
-            (np.cos(ps.normal_angles), np.sin(ps.normal_angles))
-        ) @ basis_mat
+        edge_local = (
+            np.column_stack((np.cos(ps.normal_angles), np.sin(ps.normal_angles)))
+            @ basis_mat
+        )
         edge_world = edge_local @ rotation.T
         all_dirs = np.vstack((world_dirs, edge_world))
         for direction in all_dirs:
@@ -806,8 +807,7 @@ def test_broadphase_fast_path_matches_fallbacks_under_subdivision(
         assert opt_worst["geom2"] == base_worst["geom2"]
         assert opt_worst["distance_source"] == base_worst["distance_source"]
         assert (
-            opt_worst["cell_center_parameters"]
-            == base_worst["cell_center_parameters"]
+            opt_worst["cell_center_parameters"] == base_worst["cell_center_parameters"]
         )
         assert opt_worst["certified_clearance_m"] == pytest.approx(
             base_worst["certified_clearance_m"], abs=1e-12

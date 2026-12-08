@@ -46,6 +46,10 @@ from ..xarm_model import (
     XARM_STEP_NS,
     XArmGripperIndices as _GripperIndices,
     XArmIndices as _ArmIndices,
+    _collision_geom,
+    _joint_lever_bound,
+    measured_gripper_bound_m,
+    solve_xarm_tcp_ik,
     assemble_xarm_body as _assemble,
     pose_wxyz as _wxyz,
 )
@@ -58,6 +62,15 @@ if TYPE_CHECKING:
 mj = cast(Any, mujoco)
 _STEP_NS = XARM_STEP_NS
 _COMMAND_SPACE = "joint_position_rad"
+# Completion tolerances for the bounded-certification rollout. The exposure of a
+# certified sweep ends when the arm has effectively stopped moving, not when it
+# converges to machine precision: any remaining travel toward the target stays
+# inside the certified sweep, and residual finger drift past this point is the
+# decaying creep tail bounded far below the 20 mm collision margin. A tighter
+# 1e-4 criterion never holds within the horizon even for 2 mm teleop steps, so
+# it disabled bounded certification entirely without improving coverage.
+_BOUNDED_ARRIVAL_POSITION_RAD = 5e-3
+_BOUNDED_ARRIVAL_VELOCITY_RAD_S = 2e-2
 
 
 @dataclass(frozen=True)
@@ -113,6 +126,19 @@ class MujocoBackend:
         self.data = mj.MjData(self.model)
         self._ik = mj.MjData(self.model)
         self._arms = {arm.id: _ArmIndices.bind(self.model, arm.id) for arm in arms}
+        # Effective compensated servo, measured with scripts/measure_arm_step_response.py.
+        # Keep the pinned MJCF, gear, armature and both actuator limits intact.
+        for arm_indices in self._arms.values():
+            ids, dofs = arm_indices.actuators, arm_indices.dofs
+            kp = np.array([6000, 6000, 4000, 4000, 4000, 3200, 3200])
+            # At 180 deg/s the effective viscous resistance balances twice
+            # the effort limit (drive plus gravity of a statically holdable load).
+            damping = np.ceil(2 * self.model.actuator_forcerange[ids, 1] / np.pi)
+            self.model.dof_frictionloss[dofs] = 0
+            self.model.dof_damping[dofs] = damping
+            self.model.actuator_gainprm[ids, 0] = kp
+            self.model.actuator_biasprm[ids, 1] = -kp
+            self.model.actuator_biasprm[ids, 2] = -(0.033 * kp - damping)
         self._hands = {
             arm.id: _GripperIndices.bind(self.model, arm.id)
             for arm in arms
@@ -137,17 +163,14 @@ class MujocoBackend:
         self._bounded_mode = (
             gripper_motion_model(batch_safety_config) == "bounded_at_snapshot"
         )
-        hand_joints = [
-            joint
-            for joint, body in enumerate(self.model.jnt_bodyid)
-            if self._bounded_mode
-            and any(body in hand.bodies for hand in self._hands.values())
-        ]
-        self._finger_qpos = self.model.jnt_qposadr[hand_joints]
-        self._finger_dofs = self.model.jnt_dofadr[hand_joints]
-        self._quiet_reference = self.data.qpos[self._finger_qpos].copy()
-        self._quiet_ns = 0
-        self._bounded_arm_writes: set[str] = set()
+        self._last_hand_change_ns = dict.fromkeys(
+            self._hands, round(self.data.time * 1e9)
+        )
+        self._deferred_hands: set[str] = set()
+        # None represents an ambiguous write and can only be replaced by a known write.
+        self._bounded_arm_writes: dict[str, tuple[float, ...] | None] = {}
+        if self._bounded_mode:
+            self._bind_finger_speed_gate(batch_safety_config)
         for arm in arms:
             binding = self._arms[arm.id]
             q = np.asarray(arm.initial_joints, dtype=float)
@@ -214,12 +237,16 @@ class MujocoBackend:
             if ctrl is None:
                 raise RuntimeError(f"{target}: cannot hold the measured joint state")
             self.data.ctrl[arm.actuators] = ctrl
+            self._deferred_hands.discard(target)
+            if target in self._bounded_arm_writes:
+                self._bounded_arm_writes[target] = tuple(self.data.qpos[arm.qpos])
 
     def stop(self) -> None:
         self._lifecycle.stop()
 
     def fault(self, reason: str) -> None:
         self._lifecycle.fault(reason)
+        self._deferred_hands.clear()
 
     def disconnect(self) -> None:
         try:
@@ -313,14 +340,73 @@ class MujocoBackend:
             self._hand_stationary_samples.get(name, 0) >= 3 for name in self._hands
         )
 
+    def _bind_finger_speed_gate(self, config) -> None:
+        if isinstance(config, Mapping):
+            self._settle_time_ns = config.get(
+                "settle_time_ns", XArmSafetyConfig.settle_time_ns
+            )
+            self._bounded_window_ns = config.get(
+                "bounded_window_ns", XArmSafetyConfig.bounded_window_ns
+            )
+            cap = config.get(
+                "max_finger_surface_speed_m_s",
+                XArmSafetyConfig.max_finger_surface_speed_m_s,
+            )
+        else:
+            self._settle_time_ns = config.settle_time_ns
+            self._bounded_window_ns = config.bounded_window_ns
+            cap = config.max_finger_surface_speed_m_s
+        if (
+            type(self._settle_time_ns) is not int
+            or self._settle_time_ns < 0
+            or type(self._bounded_window_ns) is not int
+            or self._bounded_window_ns <= 0
+            or (
+                cap is not None
+                and (isinstance(cap, bool) or not np.isfinite(cap) or cap <= 0)
+            )
+        ):
+            raise ValueError("Invalid bounded gripper settling configuration")
+        bodies = {body for hand in self._hands.values() for body in hand.bodies}
+        joints = [j for j, body in enumerate(self.model.jnt_bodyid) if body in bodies]
+        self._finger_dofs = self.model.jnt_dofadr[joints]
+        self._finger_qpos = self.model.jnt_qposadr[joints]
+        levers, budgets = [], []
+        for geom, body in enumerate(self.model.geom_bodyid):
+            if body not in bodies or not _collision_geom(self.model, geom):
+                continue
+            budget = measured_gripper_bound_m(self.model, geom)
+            if budget is not None:
+                # Sum the speed bounds of the finger hinges only. Arm rigid-body
+                # motion does not spend the base-relative displacement budget.
+                levers.append(
+                    [_joint_lever_bound(self.model, joint, geom) for joint in joints]
+                )
+                budgets.append(budget)
+        self._finger_levers = np.asarray(levers)
+        self._finger_budgets = np.asarray(budgets)
+        self._finger_speed_limit = min(budgets, default=0.0) / (
+            self._bounded_window_ns * 1e-9
+        )
+        if cap is not None:
+            self._finger_speed_limit = min(cap, self._finger_speed_limit)
+
     def _arm_batch_safety_config(self, hand_motion_hint: bool | None):
         config = self._batch_safety_config
         if self._bounded_mode:
             if (
                 hand_motion_hint is False
-                and self._quiet_ns >= 250_000_000
+                and not self._deferred_hands
+                and self._last_hand_change_ns
+                and round(self.data.time * 1e9)
+                - max(self._last_hand_change_ns.values())
+                >= self._settle_time_ns
                 and self.data.ncon == 0
-                and self._finger_qpos.size
+                and self._finger_levers.size
+                and np.all(
+                    self._finger_levers @ np.abs(self.data.qvel[self._finger_dofs])
+                    <= self._finger_speed_limit
+                )
             ):
                 return config
             return self._config_for_model("full_travel_envelope")
@@ -340,19 +426,95 @@ class MujocoBackend:
             return replace(config, gripper_motion_model=model)
         raise TypeError("Unsupported xArm batch safety configuration")
 
-    def _observe_settling_step(self) -> None:
-        # Sample every integrated step, including passive hinges. The dwell and
-        # speed follow the quiet-tail check in measure_finger_displacement.py.
-        position = self.data.qpos[self._finger_qpos]
-        if (
-            self.data.ncon == 0
-            and np.all(np.abs(self.data.qvel[self._finger_dofs]) <= 1e-6)
-            and np.all(np.abs(position - self._quiet_reference) <= 2.5e-7)
-        ):
-            self._quiet_ns += _STEP_NS
-        else:
-            self._quiet_ns = 0
-            self._quiet_reference = position
+    def _bounded_arm_remaining_ns(self) -> int | None:
+        """Predict arrival under the live servo controls; None means beyond 250 ms or unknown."""
+        if not self._bounded_arm_writes:
+            return 0
+        if any(goal is None for goal in self._bounded_arm_writes.values()):
+            return None
+        mj.mj_copyData(self._ik, self.model, self.data)
+        return self._predict_arm_arrival_ns(self._bounded_arm_writes, 250_000_000)
+
+    def _predict_arm_arrival_ns(
+        self, goals, horizon_ns: int, *, check_fingers: bool = False
+    ) -> int | None:
+        """Roll the candidate servo controls forward without advancing the live clock."""
+        bindings = [self._arms[name] for name in goals]
+        qpos = np.concatenate([arm.qpos for arm in bindings])
+        dofs = np.concatenate([arm.dofs for arm in bindings])
+        target = np.concatenate(list(goals.values()))
+        # UFACTORY specifies 180 deg/s. Distance / maximum speed is only a
+        # lower bound; the simulated position servo can take much longer.
+        if np.max(np.abs(target - self._ik.qpos[qpos])) > np.pi * horizon_ns * 1e-9:
+            return None
+        arrival = None
+        for elapsed in range(0, horizon_ns + 1, _STEP_NS):
+            if check_fingers and (
+                self._ik.ncon
+                or not np.all(
+                    self._finger_levers
+                    @ np.abs(
+                        self._ik.qpos[self._finger_qpos]
+                        - self.data.qpos[self._finger_qpos]
+                    )
+                    <= self._finger_budgets
+                )
+            ):
+                return None
+            if (
+                np.max(np.abs(self._ik.qpos[qpos] - target))
+                <= _BOUNDED_ARRIVAL_POSITION_RAD
+                and np.max(np.abs(self._ik.qvel[dofs]))
+                <= _BOUNDED_ARRIVAL_VELOCITY_RAD_S
+            ):
+                if not check_fingers:
+                    return elapsed
+                if arrival is None:
+                    arrival = elapsed
+            else:
+                arrival = None
+            if elapsed + _STEP_NS <= horizon_ns:
+                mj.mj_step(self.model, self._ik)
+        if check_fingers and arrival is not None:
+            mj.mj_forward(self.model, self._ik)
+            if self._ik.ncon:
+                return None
+        return arrival
+
+    def _controls_for_joints(self, joints) -> dict[str, np.ndarray] | None:
+        mj.mj_copyData(self._ik, self.model, self.data)
+        for name, goal in joints.items():
+            self._ik.qpos[self._arms[name].qpos] = goal
+        mj.mj_forward(self.model, self._ik)
+        controls = {}
+        for name in joints:
+            ctrl = self._hold_controls(self._arms[name], self._ik)
+            if ctrl is None:
+                return None
+            controls[name] = ctrl
+        return controls
+
+    def _window_candidate(self, items):
+        # Choose the inspection model before the collision inspector can reject
+        # a long sweep. Only its eventual atomic verdict authorizes any write.
+        goals = {}
+        for command in items:
+            arm = self._arms[command.target_id]
+            if not solve_xarm_tcp_ik(
+                self.model, self.data, self._ik, arm, command.target
+            ):
+                return None
+            goals[command.target_id] = tuple(self._ik.qpos[arm.qpos])
+        controls = self._controls_for_joints(goals)
+        if controls is None:
+            return None
+        mj.mj_copyData(self._ik, self.model, self.data)
+        for name, ctrl in controls.items():
+            self._ik.ctrl[self._arms[name].actuators] = ctrl
+        duration = self._predict_arm_arrival_ns(
+            goals, self._bounded_window_ns, check_fingers=True
+        )
+        return goals if duration is not None else None
 
     def _hand_batch_rejection_reason(self) -> str:
         if not self._hands:
@@ -432,8 +594,22 @@ class MujocoBackend:
             hand_reason = "batch_hand_motion_forbidden"
         target_driver = (1.0 - opening) * XARM_GRIPPER_DRIVER_TRAVEL_RAD
         changed = target_driver != self._hand_targets[target_id][0]
+        self._deferred_hands.discard(target_id)
         if self._bounded_arm_writes and changed:
-            hand_reason = "bounded_arm_command_in_flight"
+            remaining = self._bounded_arm_remaining_ns()
+            if remaining is None:
+                hand_reason = "bounded_arm_command_in_flight"
+            elif remaining:
+                self._deferred_hands.add(target_id)
+                return HandSendResult(
+                    None,
+                    "opening_fraction",
+                    (),
+                    "xarm_gripper_ctrl",
+                    (),
+                    "bounded_arm_command_deferred",
+                    round(self.data.time * 1e9) + remaining,
+                )
         if not hand_reason:
             approved, hand_reason = self._stationary_arm_batch_approved()
             if approved:
@@ -452,10 +628,11 @@ class MujocoBackend:
         ctrl = float(np.clip(ctrl, lower, upper))
         self.data.ctrl[hand.actuator] = ctrl
         if changed:
-            self._quiet_ns = 0
-            self._quiet_reference = self.data.qpos[self._finger_qpos]
+            self._last_hand_change_ns[target_id] = round(self.data.time * 1e9)
+            self._bounded_arm_writes.clear()
         self._hand_targets[target_id] = (target_driver, target_driver)
-        self._update_hand_stationarity()
+        if not self._bounded_mode:
+            self._update_hand_stationarity()
         applied = HandCommand(command.space, command.joint_names, (opening,))
         return HandSendResult(
             applied,
@@ -591,12 +768,27 @@ class MujocoBackend:
             )
             return BatchSendResult(results, False, hand_reason)
 
+        candidate = None
+        if gripper_motion_model(batch_safety_config) == "bounded_at_snapshot":
+            candidate = self._window_candidate(items)
+            if candidate is None:
+                batch_safety_config = self._config_for_model("full_travel_envelope")
         preparation = prepare_xarm_batch(
             items,
             self._safety_mirror,
             self._batch_inspector,
             batch_safety_config,
         )
+        if (
+            candidate is not None
+            and preparation.write_authorized
+            and preparation.joints != candidate
+        ):
+            # A custom inspector can solve a different IK branch.
+            batch_safety_config = self._config_for_model("full_travel_envelope")
+            preparation = prepare_xarm_batch(
+                items, self._safety_mirror, self._batch_inspector, batch_safety_config
+            )
         if not preparation.write_authorized:
             return BatchSendResult(
                 preparation.rejections,
@@ -605,27 +797,15 @@ class MujocoBackend:
                 preparation.evidence,
             )
 
-        mj.mj_copyData(self._ik, self.model, self.data)
-        for command in items:
-            binding = self._arms[command.target_id]
-            self._ik.qpos[binding.qpos] = preparation.joints[command.target_id]
-        mj.mj_forward(self.model, self._ik)
-        controls: dict[str, np.ndarray] = {}
-        for command in items:
-            binding = self._arms[command.target_id]
-            ctrl = self._hold_controls(binding, self._ik)
-            if ctrl is None:
-                results = tuple(
-                    not_sent_arm_result(item, "gravity_compensation_limit")
-                    for item in items
-                )
-                return BatchSendResult(
-                    results,
-                    False,
-                    "gravity_compensation_limit",
-                    preparation.evidence,
-                )
-            controls[command.target_id] = ctrl
+        controls = self._controls_for_joints(preparation.joints)
+        if controls is None:
+            results = tuple(
+                not_sent_arm_result(item, "gravity_compensation_limit")
+                for item in items
+            )
+            return BatchSendResult(
+                results, False, "gravity_compensation_limit", preparation.evidence
+            )
 
         results: list[ArmCommandResult] = []
         aborted = False
@@ -637,11 +817,14 @@ class MujocoBackend:
             binding = self._arms[command.target_id]
             ctrl = controls[command.target_id]
             evidence = {"batch_inspection": preparation.evidence}
-            if gripper_motion_model(batch_safety_config) == "bounded_at_snapshot":
-                self._bounded_arm_writes.add(command.target_id)
             try:
                 self._write_arm_batch(binding, command.target, ctrl)
             except BaseException as exc:  # noqa: BLE001
+                if (
+                    gripper_motion_model(batch_safety_config) == "bounded_at_snapshot"
+                    or command.target_id in self._bounded_arm_writes
+                ):
+                    self._bounded_arm_writes[command.target_id] = None
                 reason = type(exc).__name__
                 payload = control_exception_payload(exc)
                 results.append(
@@ -664,8 +847,12 @@ class MujocoBackend:
                 aborted = True
                 abort_reason = "batch_aborted_after_unknown_write"
                 continue
-            if gripper_motion_model(batch_safety_config) == "full_travel_envelope":
-                self._bounded_arm_writes.discard(command.target_id)
+            if gripper_motion_model(batch_safety_config) == "bounded_at_snapshot":
+                self._bounded_arm_writes[command.target_id] = preparation.joints[
+                    command.target_id
+                ]
+            else:
+                self._bounded_arm_writes.pop(command.target_id, None)
             sent = SendResult(
                 command.target,
                 _COMMAND_SPACE,
@@ -705,15 +892,11 @@ class MujocoBackend:
             raise ValueError(f"Physics cannot advance while {self.lifecycle_state}")
         steps, self._remainder_ns = divmod(self._remainder_ns + elapsed, _STEP_NS)
         if steps:
-            if self._bounded_mode:
-                for _ in range(steps):
-                    mj.mj_step(self.model, self.data)
-                    self._observe_settling_step()
-            else:
-                mj.mj_step(self.model, self.data, nstep=steps)
+            mj.mj_step(self.model, self.data, nstep=steps)
             # mj_step integrates qpos after computing derived fields such as site_xpos.
             mj.mj_forward(self.model, self.data)
-        self._update_hand_stationarity()
+        if not self._bounded_mode:
+            self._update_hand_stationarity()
 
     @property
     def viewer_is_open(self) -> bool:

@@ -852,6 +852,21 @@ def _descendant(model: mj.MjModel, body: int, root: int) -> bool:
     return False
 
 
+def measured_gripper_bound_m(model: mj.MjModel, geom: int) -> float | None:
+    """Twice the measured free-space surface displacement, rounded upward."""
+    name = model.geom(geom).name
+    body = model.body(model.geom_bodyid[geom]).name
+    if name.endswith("_finger_pad_1"):
+        return 9.74e-6
+    if name.endswith("_finger_pad_2"):
+        return 11.79e-6
+    if body.endswith("_inner_knuckle"):
+        return 1.91e-6
+    if body.endswith("_outer_knuckle"):
+        return 7.20e-6
+    return None
+
+
 def _joint_lever_bound(model: mj.MjModel, joint: int, geom: int) -> float:
     joint_body = int(model.jnt_bodyid[joint])
     geom_body = int(model.geom_bodyid[geom])
@@ -1010,23 +1025,10 @@ class _SafetyModelGeometry:
         self.pair_envelope_scalar_tuple: tuple[float, ...] = tuple(
             float(v) for v in self.pair_envelope_scalar
         )
-        # Twice the observed free-space maxima, rounded upward, in metres.
-        # Use the full scalar travel width for an unmeasured mobile shape.
-        measured = {}
-        for geom, env in self.envelopes.items():
-            name = model.geom(geom).name
-            body = model.body(model.geom_bodyid[geom]).name
-            if name.endswith("_finger_pad_1"):
-                bound = 2.74e-6
-            elif name.endswith("_finger_pad_2"):
-                bound = 3.34e-6
-            elif body.endswith("_inner_knuckle"):
-                bound = 1.12e-6
-            elif body.endswith("_outer_knuckle"):
-                bound = 1.97e-6
-            else:
-                bound = env.scalar_bound_m
-            measured[geom] = bound
+        measured = {
+            geom: measured_gripper_bound_m(model, geom) or env.scalar_bound_m
+            for geom, env in self.envelopes.items()
+        }
         self.pair_settled_bounds = np.array(
             [
                 measured.get(pair.geom1, 0.0) + measured.get(pair.geom2, 0.0)

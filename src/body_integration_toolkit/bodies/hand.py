@@ -70,6 +70,8 @@ class HandSendResult:
     actuator_space: str
     actuator_values: tuple[float, ...]
     reason: str = ""
+    # No actuator write has occurred. Resubmit the desired opening on a later tick.
+    retry_at_physics_ns: int | None = None
 
 
 def approximate_xarm_hand_state(

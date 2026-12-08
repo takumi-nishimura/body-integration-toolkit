@@ -215,6 +215,8 @@ def play_scenario(
     arms = dual_xarm7_arms(gripper=XARM7_GRIPPER)
     safety = replace(dual_xarm7_safety(), gripper_motion_model=model)
     effective_models: Counter[str] = Counter()
+    approach_models: Counter[str] = Counter()
+    hand_gate_eligible = 0
     records: list[TickRecord] = []
     with prepared_mujoco_backend(arms, XARM7_ASSETS, batch_safety_config=safety) as sim:
         if warmup_s:
@@ -275,12 +277,22 @@ def play_scenario(
                         sim._hand_stationary_samples[hand_name] = 3
                 else:
                     sim.set_batch_hand_motion_hint(False)
+                if model == "bounded_at_snapshot":
+                    hand_gate_eligible += (
+                        sim._arm_batch_safety_config(False).gripper_motion_model
+                        == model
+                    )
                 batch = sim.send_batch(commands)
                 inspection = batch.evidence.get("batch_inspection", batch.evidence)
                 collision = inspection.get("batch", {}).get("collision_model", {})
-                effective_models[
-                    collision.get("gripper_motion_model", "unavailable")
-                ] += 1
+                effective = collision.get("gripper_motion_model", "unavailable")
+                effective_models[effective] += 1
+                # For the center pick, waypoints 0 and 1 approach and descend
+                # to the grasp pose. Count once per batch, before any retry.
+                if name == "center_pick_carry" and all(
+                    playback[c.target_id].index <= 1 for c in commands
+                ):
+                    approach_models[effective] += 1
                 by_target = batch.by_target()
                 rejected_any = False
                 for command in commands:
@@ -356,6 +368,10 @@ def play_scenario(
         "gripper_motion_model": model,
         "extra_warmup_s": warmup_s,
         "effective_model_batches": dict(effective_models),
+        "approach_model_batches": dict(approach_models),
+        "hand_gate_eligible_batches": hand_gate_eligible
+        if model == "bounded_at_snapshot"
+        else None,
         "ticks": len(records),
         "duration_s": round(len(records) * TICK_NS / 1e9, 2),
         "accepted_ticks": len(accepted),

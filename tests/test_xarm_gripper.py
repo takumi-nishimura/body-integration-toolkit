@@ -287,3 +287,17 @@ def test_gripper_motion_changes_real_head_camera_frames():
             assert np.count_nonzero(difference.sum(axis=2) > 10) > 100
     finally:
         sim.close()
+
+
+def test_small_arm_step_settles_and_holds_with_the_gripper(backend):
+    start = backend.observe()["left_arm"].pose
+    goal = Pose(
+        tuple(np.asarray(start.position) + [0.002, 0, 0]), start.quaternion_xyzw
+    )
+    assert backend.send("left_arm", goal).accepted_target == goal
+    for step in range(1, 201):
+        backend.advance(2_000_000)
+        actual = backend.observe()["left_arm"].pose.position
+        assert actual[0] <= goal.position[0] + 0.00002
+        if step >= 100:
+            assert np.linalg.norm(np.subtract(actual, goal.position)) <= 0.00002

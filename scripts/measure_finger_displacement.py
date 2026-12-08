@@ -279,6 +279,18 @@ def measure(condition, opening):
         dual_xarm7_arms(gripper=XARM7_GRIPPER),
         batch_safety_config=dual_xarm7_safety(),
     ) as sim:
+        # Bind each row to the dynamics actually used by its four episodes.
+        servos = {}
+        for name, arm in sim._arms.items():
+            model = sim.model
+            servos[name] = {
+                "kp": model.actuator_gainprm[arm.actuators, 0].tolist(),
+                "kv": (-model.actuator_biasprm[arm.actuators, 2]).tolist(),
+                "damping": model.dof_damping[arm.dofs].tolist(),
+                "frictionloss": model.dof_frictionloss[arm.dofs].tolist(),
+                "armature": model.dof_armature[arm.dofs].tolist(),
+                "forcerange": model.actuator_forcerange[arm.actuators].tolist(),
+            }
         probe = Probe(sim.model)
         for repeat in range(REPEATS):
             window, errors, meta = episode(sim, probe, condition, opening, repeat)
@@ -304,6 +316,7 @@ def measure(condition, opening):
             "signed_max": float(series.max()),
         }
     return {
+        "arm_servos": servos,
         "condition": condition,
         "opening": opening,
         "duration_s": sum(r["observed_s"] for r in records),

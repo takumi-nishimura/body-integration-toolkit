@@ -642,7 +642,11 @@ def test_bounded_gripper_requires_physics_history_and_full_replacement_before_op
         prepared_mujoco_backend,
     )
 
-    safety = replace(dual_xarm7_safety(), gripper_motion_model="bounded_at_snapshot")
+    safety = replace(
+        dual_xarm7_safety(),
+        gripper_motion_model="bounded_at_snapshot",
+        bounded_window_ns=5_000_000_000,
+    )
     with prepared_mujoco_backend(
         dual_xarm7_arms(gripper=XARM7_GRIPPER), XARM7_ASSETS, batch_safety_config=safety
     ) as sim:
@@ -670,3 +674,186 @@ def test_bounded_gripper_requires_physics_history_and_full_replacement_before_op
             sim.send_hand("left_arm", trigger_input(0.2)).accepted_command is not None
         )
         assert submit(False, commands) == "full_travel_envelope"
+
+
+def _bounded_model_for(sim, hint=False, offset_m=0.0):
+    if hint is not None:
+        sim.set_batch_hand_motion_hint(hint)
+    batch = sim.send_batch(_current_tcp_commands(sim, offset_m))
+    assert batch.write_authorized, batch.reason
+    return batch.evidence["batch_inspection"]["batch"]["collision_model"][
+        "gripper_motion_model"
+    ]
+
+
+def test_bounded_entry_uses_last_changed_target_and_surface_speed_budget():
+    from dataclasses import replace
+    from body_integration_toolkit.bodies.hand import trigger_input
+    from tests.xarm_fixtures import (
+        XARM7_ASSETS,
+        XARM7_GRIPPER,
+        dual_xarm7_arms,
+        dual_xarm7_safety,
+        prepared_mujoco_backend,
+    )
+
+    full, bounded = "full_travel_envelope", "bounded_at_snapshot"
+    safety = replace(
+        dual_xarm7_safety(), gripper_motion_model=bounded, settle_time_ns=3_000_000_000
+    )
+    with prepared_mujoco_backend(
+        dual_xarm7_arms(gripper=XARM7_GRIPPER), XARM7_ASSETS, batch_safety_config=safety
+    ) as sim:
+        sim.advance(65_000_000_000)
+        assert sim.send_hand("left_arm", trigger_input(1 - 1e-10)).accepted_command
+        sim.advance(2_998_000_000)
+        assert _bounded_model_for(sim) == full
+        sim.advance(2_000_000)
+        assert _bounded_model_for(sim) == bounded
+        assert _bounded_model_for(sim, None) == full
+        assert _bounded_model_for(sim, True) == full
+        command = trigger_input(0.5)
+        assert sim.send_hand("right_arm", command).accepted_command == command
+        assert _bounded_model_for(sim) == full
+        sim.advance(3_000_000_000)
+        assert _bounded_model_for(sim) == full
+        sim.advance(45_000_000_000)
+        assert sim.send_hand("right_arm", command).accepted_command == command
+        assert _bounded_model_for(sim) == bounded
+        # The inspector reads live model selection even with finger speeds at rest.
+        sim.data.ncon = 1
+        assert sim._arm_batch_safety_config(False).gripper_motion_model == full
+
+
+def test_short_bounded_flight_defers_hand_until_retry_and_long_flight_rejects():
+    from dataclasses import replace
+    from body_integration_toolkit.bodies.hand import trigger_input
+    from tests.xarm_fixtures import (
+        XARM7_ASSETS,
+        XARM7_GRIPPER,
+        dual_xarm7_arms,
+        dual_xarm7_safety,
+        prepared_mujoco_backend,
+    )
+
+    safety = replace(
+        dual_xarm7_safety(),
+        gripper_motion_model="bounded_at_snapshot",
+        bounded_window_ns=5_000_000_000,
+    )
+    with prepared_mujoco_backend(
+        dual_xarm7_arms(gripper=XARM7_GRIPPER), XARM7_ASSETS, batch_safety_config=safety
+    ) as sim:
+        sim.advance(65_000_000_000)
+        assert _bounded_model_for(sim, offset_m=0.01) == "bounded_at_snapshot"
+        command = trigger_input(0.25)
+        hand = sim._hands["left_arm"]
+        ctrl = sim.data.ctrl[hand.actuator]
+        remaining = sim._bounded_arm_remaining_ns
+        sim._bounded_arm_remaining_ns = lambda: None
+        response = sim.send_hand("left_arm", command)
+        assert response.reason == "bounded_arm_command_in_flight"
+        sim._bounded_arm_remaining_ns = remaining
+        response = sim.send_hand("left_arm", command)
+        assert response.reason == "bounded_arm_command_deferred"
+        now = round(sim.data.time * 1e9)
+        delay = response.retry_at_physics_ns - now
+        assert 0 < delay <= 250_000_000
+        assert response.accepted_command is None and response.actuator_values == ()
+        assert (
+            sim._arm_batch_safety_config(False).gripper_motion_model
+            == "full_travel_envelope"
+        )
+        sim.advance(delay - 2_000_000)
+        early = sim.send_hand("left_arm", command)
+        assert early.reason == "bounded_arm_command_deferred"
+        assert sim.data.ctrl[hand.actuator] == ctrl
+        sim.advance(2_000_000)
+        applied = sim.send_hand("left_arm", command)
+        assert applied.accepted_command == command
+        assert sim.data.ctrl[hand.actuator] != ctrl
+        assert _bounded_model_for(sim) == "full_travel_envelope"
+
+
+def test_control_retries_deferred_hand_without_recording_a_write():
+    from body_integration_toolkit.bodies.hand import HandSendResult
+
+    class DeferringMock(MockBackend):
+        def send_hand(self, target_id, command):
+            if target_id == "left_arm" and not getattr(self, "already_deferred", False):
+                self.already_deferred = True
+                return HandSendResult(
+                    None,
+                    "opening_fraction",
+                    (),
+                    "mock",
+                    (),
+                    "bounded_arm_command_deferred",
+                    10_000_000,
+                )
+            return super().send_hand(target_id, command)
+
+    ex, episode = one_tick_experiment()
+    body = DeferringMock(ex.body.arms, clock_id=ex.session_clock_id, clock_epoch=0)
+    trial = ControlEpisode(
+        ex, dict(ex.control_parameters), clock_id=ex.session_clock_id, clock_epoch=0
+    )
+    samples = iter(frames(ex, episode))
+    first = next(samples)
+    first["samples"]["left_arm"]["A"]["gripper"] = {
+        "opening_fraction": 0.5,
+        "intent": "close",
+    }
+    with backend_lifecycle(body) as active:
+        active.enable()
+        delayed = trial.step(first, active)["hands"]["left_arm"]["command_result"]
+        applied = trial.step(next(samples), active)["hands"]["left_arm"][
+            "command_result"
+        ]
+    assert delayed["outcome"] == "deferred" and delayed["sent_time_ns"] is None
+    assert delayed["retry_at_physics_ns"] == 10_000_000
+    assert applied["outcome"] == "accepted" and tuple(applied["sent_values"]) == (0.5,)
+
+
+def test_configured_surface_speed_can_tighten_the_per_geom_budget():
+    from dataclasses import replace
+    from tests.xarm_fixtures import (
+        XARM7_ASSETS,
+        XARM7_GRIPPER,
+        dual_xarm7_arms,
+        dual_xarm7_safety,
+        prepared_mujoco_backend,
+    )
+
+    safety = replace(
+        dual_xarm7_safety(),
+        gripper_motion_model="bounded_at_snapshot",
+        max_finger_surface_speed_m_s=1e-7,
+    )
+    with prepared_mujoco_backend(
+        dual_xarm7_arms(gripper=XARM7_GRIPPER), XARM7_ASSETS, batch_safety_config=safety
+    ) as sim:
+        sim.advance(65_000_000_000)
+        assert _bounded_model_for(sim) == "bounded_at_snapshot"
+        sim.data.qvel[sim._hands["left_arm"].dofs[0]] = 0.0001
+        assert _bounded_model_for(sim) == "full_travel_envelope"
+
+
+def test_slow_sweep_falls_back_despite_small_joint_speed_lower_bound():
+    from dataclasses import replace
+    from tests.xarm_fixtures import (
+        XARM7_ASSETS,
+        XARM7_GRIPPER,
+        dual_xarm7_arms,
+        dual_xarm7_safety,
+        prepared_mujoco_backend,
+    )
+
+    safety = replace(dual_xarm7_safety(), gripper_motion_model="bounded_at_snapshot")
+    with prepared_mujoco_backend(
+        dual_xarm7_arms(gripper=XARM7_GRIPPER), XARM7_ASSETS, batch_safety_config=safety
+    ) as sim:
+        sim.advance(65_000_000_000)
+        assert _bounded_model_for(sim) == "bounded_at_snapshot"
+        assert _bounded_model_for(sim, offset_m=0.01) == "full_travel_envelope"
+        assert not sim._bounded_arm_writes

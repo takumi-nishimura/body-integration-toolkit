@@ -315,6 +315,9 @@ _SAFETY_SETTING_KEYS = frozenset(
         "max_configuration_checks",
         "max_distance_queries",
         "gripper_motion_model",
+        "settle_time_ns",
+        "bounded_window_ns",
+        "max_finger_surface_speed_m_s",
     }
 )
 

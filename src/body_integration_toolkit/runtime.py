@@ -586,6 +586,11 @@ def _hand_result_payload(
         "actuator_space": fields.get("actuator_space"),
         "actuator_values": fields.get("actuator_values"),
         "sent_time_ns": frame["decision_ns"] if outcome == "accepted" else None,
+        **(
+            {"retry_at_physics_ns": result.retry_at_physics_ns}
+            if outcome == "deferred"
+            else {}
+        ),
         "exception": exception,
     }
 
@@ -1448,6 +1453,8 @@ class ControlEpisode:
                             if sent.accepted_command is not None
                             else "rejected"
                         )
+                        if sent.retry_at_physics_ns is not None:
+                            outcome = "deferred"
                         result_payload = _hand_result_payload(
                             frame, arm, sent, outcome, sent.reason
                         )
