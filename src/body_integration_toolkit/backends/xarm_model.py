@@ -1,0 +1,2597 @@
+"""Shared MuJoCo xArm body model assembly, inverse kinematics and collision inspection.
+
+The simulator integrates this model with physics. The real xArm backend uses the
+same compiled MJCF as a kinematic mirror so both backends inspect targets against
+identical collision geometry instead of maintaining two approximations.
+"""
+
+from __future__ import annotations
+
+from bisect import bisect_left
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from itertools import product
+from math import atan2, cos, dist, radians, sin, sqrt
+from pathlib import Path
+from typing import Any, cast
+
+import mujoco
+import numpy as np
+from scipy.spatial import ConvexHull, QhullError
+from scipy.spatial.transform import Rotation
+
+from ..bodies.assets import BodyAssets, XmlAsset, resolve_body_assets
+from ..body_safety import (
+    XArmBatchInspection,
+    XArmBatchTargetInspection,
+    XArmSafetyConfig,
+)
+from ..bodies.hand import XARM_GRIPPER_DRIVER_TRAVEL_RAD, XARM_GRIPPER_MODEL
+from ..bodies.head_camera import OVERVIEW_GROUP, HeadCameraRig
+from ..contracts import Arm, CameraMount, Pose
+
+# The MuJoCo wheel exports native bindings without Python type stubs.
+mj = cast(Any, mujoco)
+XARM_STEP_NS = 2_000_000
+XARM_POSITION_TOL_M = 2e-5
+XARM_ANGLE_TOL_RAD = 1e-4
+# Camera offsets along torso +Y, expressed as fractions of the stereo baseline.
+HEAD_CAMERA_OFFSETS = {"head_left": 0.5, "head_right": -0.5, "head_center": 0.0}
+LITE6_NECK_JOINTS = (
+    0.0,
+    0.090540047659422,
+    0.301090754123565,
+    0.0,
+    -0.697024747218648,
+    0.0,
+)
+XARM_GRIPPER_ENVELOPE_SAMPLES = 33
+
+
+def pose_wxyz(pose: Pose) -> tuple[float, float, float, float]:
+    x, y, z, w = pose.quaternion_xyzw
+    return w, x, y, z
+
+
+def add_axes(body, start: float, end: float, radius: float, group: int) -> None:
+    colors = ((0.9, 0.12, 0.12, 1), (0.12, 0.72, 0.20, 1), (0.10, 0.38, 0.95, 1))
+    for axis, color in zip(np.eye(3), colors, strict=True):
+        body.add_site(
+            type=mj.mjtGeom.mjGEOM_CAPSULE,
+            fromto=[*(start * axis), *(end * axis)],
+            size=[radius, 0, 0],
+            rgba=color,
+            group=group,
+        )
+
+
+def _add_head_cameras(
+    scene: mj.MjSpec,
+    rig: HeadCameraRig,
+    housing: XmlAsset | None,
+    shoulder_height: float,
+    has_neck_model: bool = False,
+) -> None:
+    pitch = radians(rig.pitch_down_deg)
+    head = scene.worldbody.add_frame(
+        name="head_rig", pos=rig.position, quat=(cos(pitch / 2), 0, sin(pitch / 2), 0)
+    )
+    if housing is not None:
+        scene.attach(
+            mj.MjSpec.from_file(str(housing.xml)), prefix="zed_mini/", frame=head
+        )
+        # A broad front fill also illuminates the downward-facing lens rims.
+        scene.worldbody.add_light(
+            name="front_fill",
+            type=mj.mjtLightType.mjLIGHT_DIRECTIONAL,
+            dir=(-1, 0.2, 0.35),
+            diffuse=(0.34, 0.35, 0.38),
+            specular=(0.20, 0.20, 0.20),
+            castshadow=False,
+        )
+        # The ZED Mini camera_link mount is 13.25 mm below its optical midpoint.
+        base = np.asarray(rig.position) - 0.01325 * np.array(
+            (sin(pitch), 0, cos(pitch))
+        )
+        shoulder = (0, 0, shoulder_height)
+        if not has_neck_model and dist(shoulder, base) > 1e-6:
+            scene.worldbody.add_geom(
+                name="head_camera_mount",
+                type=mj.mjtGeom.mjGEOM_CAPSULE,
+                fromto=(*shoulder, *base),
+                size=(0.012, 0, 0),
+                rgba=(0.26, 0.30, 0.34, 1),
+                contype=0,
+                conaffinity=0,
+                group=OVERVIEW_GROUP,
+            )
+    # In the housing frame MuJoCo camera +X is right and +Y is up.
+    for name, offset in HEAD_CAMERA_OFFSETS.items():
+        head.add_camera(
+            name=name,
+            pos=(0, offset * rig.baseline_m, 0),
+            xyaxes=(0, -1, 0, 0, 0, 1),
+            resolution=(rig.width, rig.height),
+            fovy=rig.fovy_deg,
+            ipd=0,  # Each named camera already represents one pinhole.
+        )
+    visual = scene.visual.global_
+    visual.offwidth = max(visual.offwidth, rig.width)
+    visual.offheight = max(visual.offheight, rig.height)
+
+
+def _add_camera_mounts(
+    scene: mj.MjSpec, mounts: Sequence[CameraMount], assets: BodyAssets
+) -> None:
+    for part in mounts:
+        if part.model_ref != "lite6":
+            raise ValueError(f"Unsupported fixed camera mount model: {part.model_ref}")
+        if not np.allclose(part.initial_joints, LITE6_NECK_JOINTS, rtol=0, atol=1e-12):
+            raise ValueError(
+                f"{part.id}: the static Lite 6 neck only implements the camera-mount pose"
+            )
+        model = assets.camera_mounts.get(part.model_ref)
+        if model is None:
+            raise ValueError(f"Unresolved fixed camera mount model: {part.model_ref}")
+        frame = scene.worldbody.add_frame(
+            name=f"{part.id}/mount", pos=part.mount.position, quat=pose_wxyz(part.mount)
+        )
+        scene.attach(
+            mj.MjSpec.from_file(str(model.xml)), prefix=f"{part.id}/", frame=frame
+        )
+
+
+def _add_frame(scene: mj.MjSpec, frame_model: XmlAsset | None) -> None:
+    if frame_model is None:
+        return
+    mount = scene.worldbody.add_frame(name="aluminum_frame/mount")
+    scene.attach(
+        mj.MjSpec.from_file(str(frame_model.xml)), prefix="frame/", frame=mount
+    )
+
+
+def _robot_spec(assets: BodyAssets, gripper: str | None, annotations: int) -> mj.MjSpec:
+    robot = mj.MjSpec.from_file(str(assets.arm.xml))
+    # The upstream root's +0.12 m is a standalone placement, not a link length.
+    base = robot.body("link_base")
+    base.pos = (0, 0, 0)
+    for geom in robot.geoms:
+        geom.name = f"{geom.parent.name}_collision"
+    robot.delete(robot.key("home"))
+    tcp = robot.site("attachment_site")
+    tcp.group = annotations
+    tcp.size = (0.010, 0, 0)
+    tcp.rgba = (0.08, 0.38, 0.62, 1)
+    # The pinned attachment_site coincides with the link7 frame.
+    add_axes(robot.body("link7"), 0.0, 0.045, 0.003, annotations)
+    base.add_site(
+        name="mount_axis",
+        type=mj.mjtGeom.mjGEOM_CAPSULE,
+        fromto=(0.10, 0, 0, 0.10, 0, 0.12),
+        size=(0.004, 0, 0),
+        rgba=(0.12, 0.65, 0.82, 1),
+        group=annotations,
+    )
+    base.add_site(
+        pos=(0.10, 0, 0.12),
+        size=(0.010, 0, 0),
+        rgba=(0.12, 0.65, 0.82, 1),
+        group=annotations,
+    )
+    if gripper is not None:
+        if gripper != XARM_GRIPPER_MODEL:
+            raise ValueError(f"Unsupported xArm gripper model: {gripper}")
+        if assets.gripper is None:
+            raise ValueError(f"Resolved assets do not include gripper model: {gripper}")
+        hand = mj.MjSpec.from_file(str(assets.gripper.xml))
+        # Upstream xarm7.xml places the gripper root at the flange with zero offset
+        # and rotates it 180 degrees about the flange z axis (wxyz 0 0 0 1).
+        mount = robot.body("link7").add_frame(
+            name="xarm_gripper_mount", pos=(0, 0, 0), quat=(0, 0, 0, 1)
+        )
+        robot.attach(hand, prefix="gripper/", frame=mount)
+    return robot
+
+
+def assemble_xarm_body(
+    arms: Sequence[Arm],
+    assets: BodyAssets,
+    head_rig: HeadCameraRig | None,
+    camera_mounts: Sequence[CameraMount] = (),
+    frame_model: str | None = None,
+) -> mj.MjModel:
+    annotations = OVERVIEW_GROUP if head_rig and head_rig.housing else 0
+    scene = mj.MjSpec.from_string("""
+        <mujoco model="body integration toolkit">
+          <option integrator="implicitfast" gravity="0 0 -9.81"/>
+          <visual><global azimuth="150" elevation="-18"/></visual>
+          <asset>
+            <texture type="skybox" builtin="gradient" rgb1=".18 .24 .31" rgb2=".46 .53 .60"
+                     width="64" height="384"/>
+            <texture name="grid" type="2d" builtin="checker" rgb1=".25 .29 .31" rgb2=".28 .32 .34"
+                     width="64" height="64"/>
+            <material name="ground" texture="grid" texuniform="true" texrepeat="2 2"/>
+          </asset>
+          <worldbody>
+            <light pos="1 -1 3" dir="-.3 .3 -1" directional="true"/>
+            <geom name="floor" type="plane" size="0 0 .05" material="ground"/>
+          </worldbody>
+        </mujoco>""")
+    scene.option.timestep = XARM_STEP_NS * 1e-9
+    scene.copy_during_attach = True
+    shoulder_height = max(arm.mount.position[2] for arm in arms)
+    if head_rig is not None:
+        _add_head_cameras(
+            scene, head_rig, assets.camera_housing, shoulder_height, bool(camera_mounts)
+        )
+    _add_camera_mounts(scene, camera_mounts, assets)
+    _add_frame(scene, assets.frame)
+    world = scene.worldbody
+    # These abstract sites stand in for missing support geometry in frameless bodies.
+    # With the physical frame they misrepresent both the tower and the arm brackets.
+    if frame_model is None and shoulder_height > 0.001:
+        world.add_site(
+            type=mj.mjtGeom.mjGEOM_CAPSULE,
+            fromto=(0, 0, 0, 0, 0, shoulder_height),
+            size=(0.034, 0, 0),
+            rgba=(0.22, 0.27, 0.3, 1),
+        )
+    for arm in arms:
+        x, y, z = arm.mount.position
+        if frame_model is None and np.hypot(x, y) > 0.001:
+            world.add_site(
+                type=mj.mjtGeom.mjGEOM_CAPSULE,
+                fromto=(0, 0, z, x, y, z),
+                size=(0.032, 0, 0),
+                rgba=(0.22, 0.27, 0.3, 1),
+            )
+        frame = world.add_frame(pos=arm.mount.position, quat=pose_wxyz(arm.mount))
+        robot = _robot_spec(assets, arm.gripper, annotations)
+        scene.attach(robot, prefix=f"{arm.id}/", frame=frame)
+        target = world.add_body(name=f"{arm.id}/target", mocap=True)
+        target.add_site(
+            name=f"{arm.id}/target_site",
+            size=(0.015, 0, 0),
+            rgba=(1, 0.62, 0.06, 0.58),
+            group=annotations,
+        )
+        add_axes(target, 0.049, 0.077, 0.0025, annotations)
+    return scene.compile()
+
+
+@dataclass(frozen=True)
+class XArmIndices:
+    base: int
+    tcp: int
+    marker: int
+    qpos: np.ndarray
+    dofs: np.ndarray
+    actuators: np.ndarray
+    limits: np.ndarray
+    reach_bound: float
+
+    @classmethod
+    def bind(cls, model: mj.MjModel, name: str) -> XArmIndices:
+        joints = [model.joint(f"{name}/joint{i}").id for i in range(1, 8)]
+        actuators = [model.actuator(f"{name}/act{i}").id for i in range(1, 8)]
+        tcp = model.site(f"{name}/attachment_site").id
+        # A conservative geometric bound from the actual chain, independent of its fold.
+        offsets = model.body_pos[model.jnt_bodyid[joints]]
+        bound = np.linalg.norm(offsets, axis=1).sum() + np.linalg.norm(
+            model.site_pos[tcp]
+        )
+        return cls(
+            model.body(f"{name}/link_base").id,
+            tcp,
+            model.body(f"{name}/target").mocapid.item(),
+            model.jnt_qposadr[joints],
+            model.jnt_dofadr[joints],
+            np.array(actuators),
+            model.jnt_range[joints],
+            float(bound),
+        )
+
+
+def _subtree_bodies(model: mj.MjModel, root: int) -> frozenset[int]:
+    descendants = set()
+    for body in range(1, model.nbody):
+        current = body
+        while current:
+            if current == root:
+                descendants.add(body)
+                break
+            current = model.body_parentid[current]
+    return frozenset(descendants)
+
+
+@dataclass(frozen=True)
+class XArmGripperIndices:
+    actuator: int
+    qpos: np.ndarray
+    dofs: np.ndarray
+    pads: np.ndarray
+    bodies: frozenset[int]
+    ctrl_range: np.ndarray
+
+    @classmethod
+    def bind(cls, model: mj.MjModel, name: str) -> XArmGripperIndices:
+        prefix = f"{name}/gripper"
+        actuator = model.actuator(f"{prefix}/fingers_actuator").id
+        joints = [
+            model.joint(f"{prefix}/{side}_driver_joint").id
+            for side in ("left", "right")
+        ]
+        pads = [
+            model.geom(f"{prefix}/{side}_finger_pad_{index}").id
+            for side in ("left", "right")
+            for index in (1, 2)
+        ]
+        driver_range = model.jnt_range[joints[0]]
+        if (
+            not np.allclose(driver_range, (0.0, XARM_GRIPPER_DRIVER_TRAVEL_RAD))
+            or not np.allclose(model.actuator_ctrlrange[actuator], (0.0, 255.0))
+            or not np.allclose(model.jnt_range[joints[1]], driver_range)
+        ):
+            raise ValueError(f"{name}: gripper travel does not match pinned hand.xml")
+        root = model.body(f"{prefix}/xarm_gripper_base_link").id
+        return cls(
+            actuator,
+            model.jnt_qposadr[joints],
+            model.jnt_dofadr[joints],
+            np.array(pads),
+            _subtree_bodies(model, root),
+            model.actuator_ctrlrange[actuator].copy(),
+        )
+
+
+def solve_xarm_tcp_ik(
+    model: mj.MjModel,
+    source: mj.MjData,
+    scratch: mj.MjData,
+    arm: XArmIndices,
+    target: Pose,
+) -> bool:
+    """Solve the shared six-dimensional TCP IK into ``scratch``.
+
+    Iteration starts from the joint positions in ``source`` and never mutates them.
+    The returned scratch configuration is meaningful only when this returns True.
+    """
+    scratch.qpos[:] = source.qpos
+    lower, upper = arm.limits.T
+    scratch.qpos[arm.qpos] = np.clip(scratch.qpos[arm.qpos], lower, upper)
+    desired = Rotation.from_quat(target.quaternion_xyzw).as_matrix()
+    jacp = np.empty((3, model.nv))
+    jacr = np.empty_like(jacp)
+    damping = 0.02**2 * np.eye(6)
+    for _ in range(80):
+        mj.mj_kinematics(model, scratch)
+        actual = scratch.site_xmat[arm.tcp].reshape(3, 3)
+        dp = target.position - scratch.site_xpos[arm.tcp]
+        dr = Rotation.from_matrix(desired @ actual.T).as_rotvec()
+        if (
+            np.linalg.norm(dp) <= XARM_POSITION_TOL_M
+            and np.linalg.norm(dr) <= XARM_ANGLE_TOL_RAD
+        ):
+            return True
+        mj.mj_comPos(model, scratch)
+        mj.mj_jacSite(model, scratch, jacp, jacr, arm.tcp)
+        jac = np.vstack((jacp[:, arm.dofs], jacr[:, arm.dofs]))
+        dq = jac.T @ np.linalg.solve(jac @ jac.T + damping, np.r_[dp, dr])
+        dq *= min(1.0, 0.2 / max(np.max(np.abs(dq)), 1e-12))
+        q = scratch.qpos[arm.qpos]
+        scratch.qpos[arm.qpos] = np.clip(q + dq, lower, upper)
+    return False
+
+
+@dataclass(frozen=True)
+class XArmCollisionContact:
+    """JSON-friendly evidence for one collision contact in the assembled body."""
+
+    body1: str
+    body2: str
+    geom1: str
+    geom2: str
+    distance_m: float
+    position: tuple[float, float, float]
+
+    def evidence(self) -> dict[str, object]:
+        return {
+            "body1": self.body1,
+            "body2": self.body2,
+            "geom1": self.geom1,
+            "geom2": self.geom2,
+            "distance_m": self.distance_m,
+            "position": self.position,
+        }
+
+
+def xarm_collision_contacts(
+    model: mj.MjModel,
+    data: mj.MjData,
+    arm: XArmIndices,
+    gripper: XArmGripperIndices | None,
+) -> tuple[XArmCollisionContact, ...]:
+    """Return penetrating external contacts involving the commanded arm root.
+
+    Contacts entirely inside the compliant xArm gripper are excluded: they are a
+    normal consequence of closing the hand and must not reject flange tracking.
+    """
+    collisions = []
+    for contact in data.contact:
+        if contact.dist >= -1e-6:
+            continue
+        bodies = model.geom_bodyid[np.array((contact.geom1, contact.geom2))]
+        if gripper is not None and all(body in gripper.bodies for body in bodies):
+            continue
+        roots = model.body_rootid[bodies]
+        if not np.any(roots == arm.base):
+            continue
+        geom1 = int(contact.geom1)
+        geom2 = int(contact.geom2)
+        body1 = model.geom_bodyid[geom1]
+        body2 = model.geom_bodyid[geom2]
+        collisions.append(
+            XArmCollisionContact(
+                model.body(body1).name if body1 else "world",
+                model.body(body2).name if body2 else "world",
+                model.geom(geom1).name,
+                model.geom(geom2).name,
+                float(contact.dist),
+                (
+                    float(contact.pos[0]),
+                    float(contact.pos[1]),
+                    float(contact.pos[2]),
+                ),
+            )
+        )
+    return tuple(collisions)
+
+
+@dataclass(frozen=True)
+class XArmTargetInspection:
+    """Kinematic target prediction produced by the shared xArm body model."""
+
+    outcome: str
+    joint_positions: tuple[float, ...] = ()
+    contacts: tuple[XArmCollisionContact, ...] = ()
+
+    def evidence(self) -> dict[str, object]:
+        evidence: dict[str, object] = {"outcome": self.outcome}
+        if self.joint_positions:
+            evidence["joint_positions_rad"] = self.joint_positions
+        if self.contacts:
+            evidence["contacts"] = [contact.evidence() for contact in self.contacts]
+            evidence["distance_convention"] = "negative_distance_is_penetration_m"
+        return evidence
+
+
+def inspect_xarm_target(
+    model: mj.MjModel,
+    source: mj.MjData,
+    scratch: mj.MjData,
+    arm: XArmIndices,
+    gripper: XArmGripperIndices | None,
+    target: Pose,
+) -> XArmTargetInspection:
+    """Predict one Cartesian target from ``source`` without mutating it."""
+    if (
+        dist(target.position, source.xpos[arm.base])
+        > arm.reach_bound + XARM_POSITION_TOL_M
+    ):
+        return XArmTargetInspection("outside_chain_reach")
+    # Only scratch data is touched until the full six-dimensional pose is feasible.
+    if not solve_xarm_tcp_ik(model, source, scratch, arm, target):
+        return XArmTargetInspection("ik_no_convergence")
+    mj.mj_forward(model, scratch)
+    # The compliant upstream gripper can legitimately close onto its own pads
+    # or linkage. Never use those internal contacts to reject flange tracking.
+    contacts = xarm_collision_contacts(model, scratch, arm, gripper)
+    if contacts:
+        return XArmTargetInspection(
+            "ik_target_in_collision",
+            tuple(float(v) for v in scratch.qpos[arm.qpos]),
+            contacts,
+        )
+    return XArmTargetInspection(
+        "clear", tuple(float(v) for v in scratch.qpos[arm.qpos])
+    )
+
+
+class XArmMirrorModel:
+    """Kinematic mirror of the complete MJCF body, synchronized from joint feedback."""
+
+    def __init__(
+        self,
+        arms: Sequence[Arm],
+        asset_dir: Path | BodyAssets,
+        *,
+        head_rig: HeadCameraRig | None = None,
+        camera_mounts: Sequence[CameraMount] = (),
+        frame_model: str | None = None,
+    ) -> None:
+        if (
+            not arms
+            or any(not arm.id for arm in arms)
+            or len({arm.id for arm in arms}) != len(arms)
+        ):
+            raise ValueError("Expected arms with distinct, nonempty IDs")
+        if isinstance(asset_dir, BodyAssets):
+            body_assets = asset_dir
+        else:
+            body_assets = resolve_body_assets(
+                asset_dir,
+                arms=arms,
+                camera_mounts=camera_mounts,
+                frame_model=frame_model,
+                head_rig=head_rig,
+            )
+        self.body_assets = body_assets
+        self.model = assemble_xarm_body(
+            arms, body_assets, head_rig, camera_mounts, frame_model
+        )
+        self.data = mj.MjData(self.model)
+        self._ik = mj.MjData(self.model)
+        self.arms = {arm.id: XArmIndices.bind(self.model, arm.id) for arm in arms}
+        self.grippers = {
+            arm.id: XArmGripperIndices.bind(self.model, arm.id)
+            for arm in arms
+            if arm.gripper is not None
+        }
+        self._safety_geometry: _SafetyModelGeometry | None = None
+        for arm in arms:
+            binding = self.arms[arm.id]
+            q = np.asarray(arm.initial_joints, dtype=float)
+            if q.size == 0:
+                continue
+            if q.shape != (7,) or not np.all(
+                (binding.limits[:, 0] <= q) & (q <= binding.limits[:, 1])
+            ):
+                raise ValueError(
+                    f"{arm.id}: expected seven finite initial joints within model limits"
+                )
+            self.data.qpos[binding.qpos] = q
+        mj.mj_forward(self.model, self.data)
+
+    def synchronize(self, joint_positions: Mapping[str, Sequence[float]]) -> None:
+        """Atomically replace the mirror configuration with complete arm feedback."""
+        unknown = sorted(set(joint_positions) - set(self.arms))
+        missing = sorted(set(self.arms) - set(joint_positions))
+        if unknown or missing:
+            raise ValueError(
+                f"Mirror feedback does not match the body: missing={missing}, unknown={unknown}"
+            )
+        updated = self.data.qpos.copy()
+        for arm_id, binding in self.arms.items():
+            q = np.asarray(
+                tuple(float(v) for v in joint_positions[arm_id]), dtype=float
+            )
+            if q.shape != (7,) or not np.all(np.isfinite(q)):
+                raise ValueError(f"{arm_id}: expected seven finite feedback joints")
+            lower, upper = binding.limits.T
+            tolerance = 1e-9
+            if np.any(q < lower - tolerance) or np.any(q > upper + tolerance):
+                raise ValueError(f"{arm_id}: feedback joints outside model limits")
+            updated[binding.qpos] = q
+        self.data.qpos[:] = updated
+        mj.mj_forward(self.model, self.data)
+
+    def tcp_pose(self, target_id: str) -> Pose:
+        """Return the mirrored TCP pose in the body root frame."""
+        arm = self.arms[target_id]
+        position = self.data.site_xpos[arm.tcp]
+        rotation = Rotation.from_matrix(self.data.site_xmat[arm.tcp].reshape(3, 3))
+        return Pose(tuple(position), tuple(rotation.as_quat()))
+
+    def inspect_target(self, target_id: str, target: Pose) -> XArmTargetInspection:
+        """Predict one Cartesian target without mutating the synchronized mirror."""
+        return inspect_xarm_target(
+            self.model,
+            self.data,
+            self._ik,
+            self.arms[target_id],
+            self.grippers.get(target_id),
+            target,
+        )
+
+
+# ---------------------------------------------------------------------------
+# Batch safety geometry
+
+
+def _collision_geom(model: mj.MjModel, geom: int) -> bool:
+    return bool(model.geom_contype[geom] or model.geom_conaffinity[geom])
+
+
+def _geom_name(model: mj.MjModel, geom: int) -> str:
+    name = model.geom(geom).name
+    if name:
+        return name
+    body = int(model.geom_bodyid[geom])
+    return f"{model.body(body).name if body else 'world'}/geom{geom}"
+
+
+@dataclass(frozen=True)
+class _SafetyPair:
+    geom1: int
+    geom2: int
+    arm1: str
+    arm2: str | None
+    kind: str
+
+
+@dataclass(frozen=True)
+class _PlanarSupport:
+    """Exact O(log N) support function for a centrally symmetric 2D convex hull."""
+
+    basis: tuple[tuple[float, float, float], tuple[float, float, float]]
+    normal_angles: tuple[float, ...]
+    pts_x: tuple[float, ...]
+    pts_y: tuple[float, ...]
+    slack_m: float
+
+    def width_local(self, dx: float, dy: float, dz: float) -> float:
+        b0, b1 = self.basis
+        a = b0[0] * dx + b0[1] * dy + b0[2] * dz
+        b = b1[0] * dx + b1[1] * dy + b1[2] * dz
+        idx = bisect_left(self.normal_angles, atan2(b, a))
+        return abs(self.pts_x[idx] * a + self.pts_y[idx] * b) + self.slack_m
+
+    def world_basis(
+        self, xmat_row: Sequence[float]
+    ) -> tuple[float, float, float, float, float, float]:
+        r00, r01, r02, r10, r11, r12, r20, r21, r22 = xmat_row
+        (b00, b01, b02), (b10, b11, b12) = self.basis
+        return (
+            r00 * b00 + r01 * b01 + r02 * b02,
+            r10 * b00 + r11 * b01 + r12 * b02,
+            r20 * b00 + r21 * b01 + r22 * b02,
+            r00 * b10 + r01 * b11 + r02 * b12,
+            r10 * b10 + r11 * b11 + r12 * b12,
+            r20 * b10 + r21 * b11 + r22 * b12,
+        )
+
+    def width_world_basis(
+        self,
+        wb: tuple[float, float, float, float, float, float],
+        dx: float,
+        dy: float,
+        dz: float,
+    ) -> float:
+        a = wb[0] * dx + wb[1] * dy + wb[2] * dz
+        b = wb[3] * dx + wb[4] * dy + wb[5] * dz
+        idx = bisect_left(self.normal_angles, atan2(b, a))
+        return abs(self.pts_x[idx] * a + self.pts_y[idx] * b) + self.slack_m
+
+
+def _build_planar_support(
+    hull_2d: np.ndarray, basis: np.ndarray, slack_m: float
+) -> _PlanarSupport | None:
+    """Build an exact angular-bisect support table for a symmetric 2D convex hull."""
+    if len(hull_2d) < 4:
+        return None
+    pts = np.asarray(hull_2d, dtype=float)
+    nxt = np.roll(pts, -1, axis=0)
+    signed_area = 0.5 * float(np.sum(pts[:, 0] * nxt[:, 1] - nxt[:, 0] * pts[:, 1]))
+    if signed_area < 0.0:
+        pts = pts[::-1]
+        nxt = np.roll(pts, -1, axis=0)
+    elif signed_area <= 1e-18:
+        return None
+    # Collapse consecutive near-duplicate vertices emitted by Qhull, folding any
+    # collapsed edge length into slack so the support bound stays conservative.
+    edge_lens = np.hypot(nxt[:, 0] - pts[:, 0], nxt[:, 1] - pts[:, 1])
+    keep = edge_lens > 1e-14
+    dedup_slack = 0.0
+    if not np.all(keep):
+        if int(np.sum(keep)) < 4:
+            return None
+        dedup_slack = float(np.sum(edge_lens[~keep]))
+        pts = pts[keep]
+        nxt = np.roll(pts, -1, axis=0)
+    count = len(pts)
+    if count < 4 or count % 2 != 0:
+        return None
+    half = count // 2
+    if not np.allclose(pts[:half], -pts[half:], rtol=0.0, atol=1e-12):
+        return None
+    # Absolute support may come from the opposite vertex of a nearly symmetric hull.
+    symmetry_slack = float(np.linalg.norm(pts[:half] + pts[half:], axis=1).max())
+    edges = nxt - pts
+    if np.any(np.hypot(edges[:, 0], edges[:, 1]) <= 1e-15):
+        return None
+    normals = np.column_stack((edges[:, 1], -edges[:, 0]))
+    angles = np.arctan2(normals[:, 1], normals[:, 0])
+    start = int(np.argmin(angles))
+    pts_rot = np.roll(pts, -start, axis=0)
+    angles_rot = np.roll(angles, -start)
+    if np.any(np.diff(angles_rot) < 0.0):
+        return None
+    b0 = (float(basis[0, 0]), float(basis[0, 1]), float(basis[0, 2]))
+    b1 = (float(basis[1, 0]), float(basis[1, 1]), float(basis[1, 2]))
+    pts_x = tuple(float(v) for v in pts_rot[:, 0]) + (float(pts_rot[0, 0]),)
+    pts_y = tuple(float(v) for v in pts_rot[:, 1]) + (float(pts_rot[0, 1]),)
+    return _PlanarSupport(
+        basis=(b0, b1),
+        normal_angles=tuple(float(v) for v in angles_rot),
+        pts_x=pts_x,
+        pts_y=pts_y,
+        slack_m=float(slack_m + dedup_slack + symmetry_slack),
+    )
+
+
+@dataclass(frozen=True)
+class _GripperEnvelope:
+    trajectories: np.ndarray
+    slack_m: float
+    base_body: int
+    scalar_bound_m: float
+    hull_vectors: np.ndarray | None = None
+    hull_slack_m: float | None = None
+    planar_support: _PlanarSupport | None = None
+
+    def width(self, direction_local: np.ndarray) -> float:
+        if self.planar_support is not None:
+            return self.planar_support.width_local(
+                float(direction_local[0]),
+                float(direction_local[1]),
+                float(direction_local[2]),
+            )
+        if self.hull_vectors is not None:
+            slack = self.slack_m if self.hull_slack_m is None else self.hull_slack_m
+            if len(self.hull_vectors) == 0:
+                return slack
+            return float(np.abs(self.hull_vectors @ direction_local).max()) + slack
+        projections = self.trajectories @ direction_local
+        width = float(np.max(np.max(projections, axis=0) - np.min(projections, axis=0)))
+        return width + self.slack_m
+
+
+def _build_envelope_hull(
+    trajectory: np.ndarray, slack: float
+) -> tuple[np.ndarray | None, float | None, _PlanarSupport | None]:
+    """Compute exact extreme vectors of pairwise per-vertex displacements.
+
+    For any direction ``d``, ``max_v (max_s T[s,v].d - min_s T[s,v].d)`` equals
+    ``max_{v, i>j} |(T[i,v] - T[j,v]).d|``, which is attained at the convex-hull
+    vertices of the centrally symmetric difference set. When motion is lower-rank
+    (e.g., a planar four-bar linkage), the out-of-subspace residual is added to
+    ``slack`` so the reduced representation remains formally conservative.
+    """
+    sample_count = trajectory.shape[0]
+    if sample_count < 2 or trajectory.shape[1] == 0:
+        return np.empty((0, 3), dtype=float), slack, None
+    centered = (trajectory - trajectory[0:1]).reshape(-1, 3)
+    evals, evecs = np.linalg.eigh(centered.T @ centered)
+    evals = np.maximum(evals[::-1], 0.0)
+    vt = evecs[:, ::-1].T
+    max_sval = sqrt(float(evals[0]))
+    if max_sval <= 1e-12:
+        return np.empty((0, 3), dtype=float), slack + 2.0 * max_sval, None
+    tol = 1e-12 * max(max_sval, 1.0)
+    rank = int(np.sum(np.sqrt(evals) > tol))
+    idx_i, idx_j = np.triu_indices(sample_count, k=1)
+    try:
+        if rank == 1:
+            proj1 = trajectory @ vt[0]
+            span1 = float(np.max(proj1.max(axis=0) - proj1.min(axis=0)))
+            diffs_orth = ((trajectory[idx_i] - trajectory[idx_j]) @ vt[1:].T).reshape(
+                -1, 2
+            )
+            out_of_subspace = (
+                float(np.linalg.norm(diffs_orth, axis=1).max())
+                if len(diffs_orth)
+                else 0.0
+            )
+            return (
+                np.ascontiguousarray((span1 * vt[0])[None, :], dtype=float),
+                slack + out_of_subspace,
+                None,
+            )
+        if rank == 2:
+            proj_plane = trajectory @ vt[:2].T
+            diffs2 = (proj_plane[idx_i] - proj_plane[idx_j]).reshape(-1, 2)
+            scale = np.maximum(np.max(np.abs(diffs2), axis=0), 1e-12)
+            normed = diffs2 / scale
+            x = normed[:, 0]
+            y = normed[:, 1]
+            d1 = x + y
+            d2 = x - y
+            seed_indices = [
+                int(np.argmax(x)),
+                int(np.argmin(x)),
+                int(np.argmax(y)),
+                int(np.argmin(y)),
+                int(np.argmax(d1)),
+                int(np.argmin(d1)),
+                int(np.argmax(d2)),
+                int(np.argmin(d2)),
+            ]
+            seed = np.vstack((normed[seed_indices], -normed[seed_indices]))
+            seed_hull = ConvexHull(seed)
+            # ConvexHull equations have unit outward normals: A @ p + b <= 0,
+            # so any point strictly inside the inscribed circle is interior.
+            inscribed = float(np.min(-seed_hull.equations[:, 2])) - 1e-12
+            if inscribed > 0.0:
+                keep = (x * x + y * y) >= inscribed * inscribed
+                candidates = np.vstack(
+                    (seed[seed_hull.vertices], normed[keep], -normed[keep])
+                )
+            else:
+                candidates = np.vstack((normed, -normed))
+            full_hull = ConvexHull(candidates)
+            hull_2d = np.ascontiguousarray(
+                candidates[full_hull.vertices] * scale, dtype=float
+            )
+            hull_vectors = np.ascontiguousarray(hull_2d @ vt[:2], dtype=float)
+            proj_normal = trajectory @ vt[2]
+            out_of_plane = float(
+                np.max(proj_normal.max(axis=0) - proj_normal.min(axis=0))
+            )
+            total_slack = slack + out_of_plane
+            planar = _build_planar_support(hull_2d, vt[:2], total_slack)
+            return hull_vectors, total_slack, planar
+        diffs3 = (trajectory[idx_i] - trajectory[idx_j]).reshape(-1, 3)
+        sym3 = np.vstack((diffs3, -diffs3))
+        full_hull = ConvexHull(sym3)
+        return (
+            np.ascontiguousarray(sym3[full_hull.vertices], dtype=float),
+            slack,
+            None,
+        )
+    except (QhullError, ValueError):
+        # Degenerate trajectory falls back to exact projection over all samples.
+        return None, None, None
+
+
+def _descendant(model: mj.MjModel, body: int, root: int) -> bool:
+    current = int(body)
+    while current:
+        if current == root:
+            return True
+        current = int(model.body_parentid[current])
+    return False
+
+
+def _joint_lever_bound(model: mj.MjModel, joint: int, geom: int) -> float:
+    joint_body = int(model.jnt_bodyid[joint])
+    geom_body = int(model.geom_bodyid[geom])
+    if geom_body != joint_body and not _descendant(model, geom_body, joint_body):
+        return 0.0
+    chain = []
+    current = geom_body
+    while current and current != joint_body:
+        chain.append(current)
+        current = int(model.body_parentid[current])
+    if current != joint_body:
+        return 0.0
+    radius = float(np.linalg.norm(model.geom_pos[geom]) + model.geom_rbound[geom])
+    radius += sum(float(np.linalg.norm(model.body_pos[body])) for body in chain)
+    return radius
+
+
+def _geom_local_points(model: mj.MjModel, geom: int) -> np.ndarray:
+    if int(model.geom_type[geom]) == int(mj.mjtGeom.mjGEOM_MESH):
+        mesh = int(model.geom_dataid[geom])
+        start = int(model.mesh_vertadr[mesh])
+        count = int(model.mesh_vertnum[mesh])
+        vertices = np.asarray(model.mesh_vert[start : start + count], dtype=float)
+        if len(vertices) > 128:
+            try:
+                vertices = vertices[ConvexHull(vertices).vertices]
+            except Exception:
+                # A degenerate mesh is still bounded conservatively by all vertices.
+                pass
+        return np.asarray(vertices, dtype=float)
+    center = np.asarray(model.geom_aabb[geom, :3], dtype=float)
+    half = np.asarray(model.geom_aabb[geom, 3:], dtype=float)
+    signs = np.array(np.meshgrid(*((-1.0, 1.0),) * 3)).T.reshape(-1, 3)
+    return center + signs * half
+
+
+class _SafetyModelGeometry:
+    """Precomputed kinematic bounds, collision pairs and gripper envelopes."""
+
+    def __init__(
+        self,
+        model: mj.MjModel,
+        source: mj.MjData,
+        arms: Mapping[str, XArmIndices],
+        grippers: Mapping[str, XArmGripperIndices],
+    ) -> None:
+        self.arm_bodies = {
+            arm_id: _subtree_bodies(model, binding.base)
+            for arm_id, binding in arms.items()
+        }
+        self.geom_arms: dict[int, str] = {}
+        arm_geoms: dict[str, list[int]] = {}
+        for arm_id, bodies in self.arm_bodies.items():
+            geoms = [
+                geom
+                for geom in range(model.ngeom)
+                if int(model.geom_bodyid[geom]) in bodies
+                and _collision_geom(model, geom)
+            ]
+            arm_geoms[arm_id] = geoms
+            for geom in geoms:
+                self.geom_arms[geom] = arm_id
+        static_geoms = [
+            geom
+            for geom in range(model.ngeom)
+            if geom not in self.geom_arms and _collision_geom(model, geom)
+        ]
+
+        self.coefficients: dict[str, np.ndarray] = {}
+        for arm_id, binding in arms.items():
+            coefficients = np.zeros((model.ngeom, 7))
+            joints = [model.joint(f"{arm_id}/joint{i}").id for i in range(1, 8)]
+            for column, joint in enumerate(joints):
+                for geom in arm_geoms[arm_id]:
+                    coefficients[geom, column] = _joint_lever_bound(model, joint, geom)
+            self.coefficients[arm_id] = coefficients
+
+        self.pairs: list[_SafetyPair] = []
+        for arm_id, geoms in arm_geoms.items():
+            mobile = np.any(self.coefficients[arm_id] > 0.0, axis=1)
+            for geom in geoms:
+                if not mobile[geom]:
+                    continue
+                for static in static_geoms:
+                    self.pairs.append(
+                        _SafetyPair(geom, static, arm_id, None, "arm_environment")
+                    )
+        for index, first in enumerate(arms):
+            for second in list(arms)[index + 1 :]:
+                for geom1 in arm_geoms[first]:
+                    for geom2 in arm_geoms[second]:
+                        moving1 = np.any(self.coefficients[first][geom1] > 0.0)
+                        moving2 = np.any(self.coefficients[second][geom2] > 0.0)
+                        if moving1 or moving2:
+                            self.pairs.append(
+                                _SafetyPair(geom1, geom2, first, second, "arm_arm")
+                            )
+
+        self.geom_names: tuple[str, ...] = tuple(
+            _geom_name(model, geom) for geom in range(model.ngeom)
+        )
+        self.arms_kinematically_independent: bool = (
+            sum(len(bodies) for bodies in self.arm_bodies.values())
+            == len(set().union(*self.arm_bodies.values()))
+            if self.arm_bodies
+            else True
+        )
+        self.geom_aabb_centers = np.ascontiguousarray(
+            model.geom_aabb[:, :3], dtype=float
+        )
+        self.geom_aabb_halves = np.ascontiguousarray(
+            model.geom_aabb[:, 3:], dtype=float
+        )
+        self.geom_aabb_tuples: tuple[
+            tuple[float, float, float, float, float, float], ...
+        ] = tuple(
+            (
+                float(model.geom_aabb[geom, 0]),
+                float(model.geom_aabb[geom, 1]),
+                float(model.geom_aabb[geom, 2]),
+                float(model.geom_aabb[geom, 3]),
+                float(model.geom_aabb[geom, 4]),
+                float(model.geom_aabb[geom, 5]),
+            )
+            for geom in range(model.ngeom)
+        )
+        self.pair_geom1 = np.array([pair.geom1 for pair in self.pairs], dtype=int)
+        self.pair_geom2 = np.array([pair.geom2 for pair in self.pairs], dtype=int)
+        self.arm_order = tuple(arms)
+        arm_positions = {arm_id: index for index, arm_id in enumerate(self.arm_order)}
+        self.pair_arm1 = np.array(
+            [arm_positions[pair.arm1] for pair in self.pairs], dtype=int
+        )
+        self.pair_arm2 = np.array(
+            [
+                -1 if pair.arm2 is None else arm_positions[pair.arm2]
+                for pair in self.pairs
+            ],
+            dtype=int,
+        )
+        self.envelopes = self._build_gripper_envelopes(model, source, arms, grippers)
+        self.pair_env1: tuple[_GripperEnvelope | None, ...] = tuple(
+            self.envelopes.get(pair.geom1) for pair in self.pairs
+        )
+        self.pair_env2: tuple[_GripperEnvelope | None, ...] = tuple(
+            self.envelopes.get(pair.geom2) for pair in self.pairs
+        )
+        self.pair_envelope_scalar = np.array(
+            [
+                (env1.scalar_bound_m if env1 is not None else 0.0)
+                + (env2.scalar_bound_m if env2 is not None else 0.0)
+                for env1, env2 in zip(self.pair_env1, self.pair_env2, strict=True)
+            ],
+            dtype=float,
+        )
+        self.pair_envelope_scalar_tuple: tuple[float, ...] = tuple(
+            float(v) for v in self.pair_envelope_scalar
+        )
+        # Twice the observed free-space maxima, rounded upward, in metres.
+        # Use the full scalar travel width for an unmeasured mobile shape.
+        measured = {}
+        for geom, env in self.envelopes.items():
+            name = model.geom(geom).name
+            body = model.body(model.geom_bodyid[geom]).name
+            if name.endswith("_finger_pad_1"):
+                bound = 2.74e-6
+            elif name.endswith("_finger_pad_2"):
+                bound = 3.34e-6
+            elif body.endswith("_inner_knuckle"):
+                bound = 1.12e-6
+            elif body.endswith("_outer_knuckle"):
+                bound = 1.97e-6
+            else:
+                bound = env.scalar_bound_m
+            measured[geom] = bound
+        self.pair_settled_bounds = np.array(
+            [
+                measured.get(pair.geom1, 0.0) + measured.get(pair.geom2, 0.0)
+                for pair in self.pairs
+            ]
+        )
+        self.pair_settled_bounds_tuple: tuple[float, ...] = tuple(
+            float(v) for v in self.pair_settled_bounds
+        )
+        env_items = list(self.envelopes.items())
+        self._all_envelopes_planar: bool = bool(env_items) and all(
+            env.planar_support is not None for _, env in env_items
+        )
+        env_to_slot = {geom: slot for slot, (geom, _) in enumerate(env_items)}
+        self._pair_env_slot1 = np.array(
+            [env_to_slot.get(pair.geom1, -1) for pair in self.pairs], dtype=int
+        )
+        self._pair_env_slot2 = np.array(
+            [env_to_slot.get(pair.geom2, -1) for pair in self.pairs], dtype=int
+        )
+        self._env_base_bodies = np.array(
+            [env.base_body for _, env in env_items], dtype=int
+        )
+        self._env_scalars = np.array(
+            [env.scalar_bound_m for _, env in env_items], dtype=float
+        )
+        if env_items and all(env.hull_vectors is not None for _, env in env_items):
+            max_verts = max(
+                len(env.hull_vectors)
+                for _, env in env_items
+                if env.hull_vectors is not None
+            )
+            padded = np.zeros((len(env_items), max(max_verts, 1), 3), dtype=float)
+            slacks = np.empty(len(env_items), dtype=float)
+            for slot, (_, env) in enumerate(env_items):
+                assert env.hull_vectors is not None
+                if len(env.hull_vectors):
+                    padded[slot, : len(env.hull_vectors)] = env.hull_vectors
+                slacks[slot] = (
+                    env.slack_m if env.hull_slack_m is None else env.hull_slack_m
+                )
+            self._env_hulls_padded: np.ndarray | None = padded
+            self._env_slacks: np.ndarray | None = slacks
+        else:
+            self._env_hulls_padded = None
+            self._env_slacks = None
+
+    def _build_gripper_envelopes(
+        self,
+        model: mj.MjModel,
+        source: mj.MjData,
+        arms: Mapping[str, XArmIndices],
+        grippers: Mapping[str, XArmGripperIndices],
+    ) -> dict[int, _GripperEnvelope]:
+        envelopes: dict[int, _GripperEnvelope] = {}
+        if not grippers:
+            return envelopes
+        scratch = mj.MjData(model)
+        sample_count = XARM_GRIPPER_ENVELOPE_SAMPLES
+        samples = np.linspace(0.0, XARM_GRIPPER_DRIVER_TRAVEL_RAD, sample_count)
+        step = float(samples[1] - samples[0])
+        for arm_id, gripper in grippers.items():
+            prefix = f"{arm_id}/gripper/"
+            joint_names = (
+                "left_driver_joint",
+                "left_finger_joint",
+                "left_inner_knuckle_joint",
+                "right_driver_joint",
+                "right_finger_joint",
+                "right_inner_knuckle_joint",
+            )
+            joints = [model.joint(prefix + name).id for name in joint_names]
+            qpos = model.jnt_qposadr[joints]
+            root = model.body(f"{arm_id}/gripper/xarm_gripper_base_link").id
+            moving = []
+            for geom in range(model.ngeom):
+                body = int(model.geom_bodyid[geom])
+                if (
+                    body in gripper.bodies
+                    and body != root
+                    and _collision_geom(model, geom)
+                ):
+                    moving.append(geom)
+            local_points = {geom: _geom_local_points(model, geom) for geom in moving}
+            trajectories = {
+                geom: np.empty((sample_count, len(local_points[geom]), 3))
+                for geom in moving
+            }
+            for sample_index, opening in enumerate(samples):
+                scratch.qpos[:] = source.qpos
+                scratch.qpos[qpos] = opening
+                mj.mj_kinematics(model, scratch)
+                base_position = scratch.xpos[root].copy()
+                base_rotation = scratch.xmat[root].reshape(3, 3).copy()
+                for geom, points in local_points.items():
+                    rotation = scratch.geom_xmat[geom].reshape(3, 3)
+                    world = scratch.geom_xpos[geom] + points @ rotation.T
+                    trajectories[geom][sample_index] = (
+                        world - base_position
+                    ) @ base_rotation
+            for geom, trajectory in trajectories.items():
+                lever_sum = sum(
+                    _joint_lever_bound(model, joint, geom) for joint in joints
+                )
+                slack = float(lever_sum * step + 1e-6)
+                hull_vectors, hull_slack, planar_support = _build_envelope_hull(
+                    trajectory, slack
+                )
+                if hull_vectors is not None and hull_slack is not None:
+                    # Exact supremum of width(d) over all unit directions d:
+                    # max_v |v.d| + hull_slack <= max_v ||v|| + hull_slack.
+                    max_radius = (
+                        float(np.linalg.norm(hull_vectors, axis=1).max())
+                        if len(hull_vectors)
+                        else 0.0
+                    )
+                    scalar_bound = max_radius + hull_slack
+                else:
+                    spans = []
+                    for axis in np.eye(3):
+                        projections = trajectory @ axis
+                        spans.append(
+                            float(
+                                np.max(
+                                    np.max(projections, axis=0)
+                                    - np.min(projections, axis=0)
+                                )
+                            )
+                            + slack
+                        )
+                    # Any oblique directional width is bounded by the Euclidean norm
+                    # of the axis widths. Using only the largest axis would undercut
+                    # the broadphase envelope for diagonal approach directions.
+                    scalar_bound = float(np.linalg.norm(spans)) if spans else slack
+                envelopes[geom] = _GripperEnvelope(
+                    trajectory,
+                    slack,
+                    int(root),
+                    scalar_bound,
+                    hull_vectors=hull_vectors,
+                    hull_slack_m=hull_slack,
+                    planar_support=planar_support,
+                )
+        return envelopes
+
+    @staticmethod
+    def _envelope_width_for(
+        data: mj.MjData, envelope: _GripperEnvelope | None, direction_world: np.ndarray
+    ) -> float:
+        if envelope is None:
+            return 0.0
+        ps = envelope.planar_support
+        if ps is not None:
+            dx = float(direction_world[0])
+            dy = float(direction_world[1])
+            dz = float(direction_world[2])
+            norm = sqrt(dx * dx + dy * dy + dz * dz)
+            if norm <= 1e-12:
+                return envelope.scalar_bound_m
+            inv = 1.0 / norm
+            wb = ps.world_basis(data.xmat[envelope.base_body].tolist())
+            return ps.width_world_basis(wb, dx * inv, dy * inv, dz * inv)
+        rotation = data.xmat[envelope.base_body].reshape(3, 3)
+        direction_local = rotation.T @ direction_world
+        norm = sqrt(
+            float(direction_local[0] * direction_local[0])
+            + float(direction_local[1] * direction_local[1])
+            + float(direction_local[2] * direction_local[2])
+        )
+        if norm <= 1e-12:
+            return envelope.scalar_bound_m
+        return envelope.width(direction_local / norm)
+
+    def envelope_width(
+        self, model: mj.MjModel, data: mj.MjData, geom: int, direction_world: np.ndarray
+    ) -> float:
+        return self._envelope_width_for(data, self.envelopes.get(geom), direction_world)
+
+    def _side_envelope_widths(
+        self,
+        data: mj.MjData,
+        slots: np.ndarray,
+        directions_world: np.ndarray,
+    ) -> np.ndarray:
+        widths = np.zeros(len(slots), dtype=float)
+        mask = slots >= 0
+        if not np.any(mask):
+            return widths
+        assert self._env_hulls_padded is not None and self._env_slacks is not None
+        ids = slots[mask]
+        rots = data.xmat[self._env_base_bodies[ids]].reshape(-1, 3, 3)
+        dirs_local = np.einsum("nji,nj->ni", rots, directions_world[mask])
+        norms = np.sqrt(np.sum(dirs_local * dirs_local, axis=1))
+        side_widths = self._env_scalars[ids].copy()
+        valid = norms > 1e-12
+        if np.any(valid):
+            v_ids = ids[valid]
+            unit_local = dirs_local[valid] / norms[valid, None]
+            projections = np.einsum(
+                "mhk,mk->mh", self._env_hulls_padded[v_ids], unit_local
+            )
+            side_widths[valid] = (
+                np.abs(projections).max(axis=1) + self._env_slacks[v_ids]
+            )
+        widths[mask] = side_widths
+        return widths
+
+    def pair_envelope_widths(
+        self,
+        data: mj.MjData,
+        pair_indices: np.ndarray,
+        directions_world: np.ndarray,
+    ) -> np.ndarray:
+        """Compute directional envelope widths for a batch of candidate pairs."""
+        count = len(pair_indices)
+        if count == 0:
+            return np.empty(0, dtype=float)
+        if self._all_envelopes_planar:
+            pair_env1 = self.pair_env1
+            pair_env2 = self.pair_env2
+            pairs = self.pairs
+            xmat = data.xmat
+            xmat_cache: dict[int, list[float]] = {}
+            wb_cache: dict[int, tuple[float, float, float, float, float, float]] = {}
+            widths = np.empty(count, dtype=float)
+            dirs_list = directions_world.tolist()
+            for idx, pair_index in enumerate(pair_indices.tolist()):
+                dx, dy, dz = dirs_list[idx]
+                norm = sqrt(dx * dx + dy * dy + dz * dz)
+                pair = pairs[pair_index]
+                total = 0.0
+                for geom_id, env in (
+                    (pair.geom1, pair_env1[pair_index]),
+                    (pair.geom2, pair_env2[pair_index]),
+                ):
+                    if env is None:
+                        continue
+                    if norm <= 1e-12:
+                        total += env.scalar_bound_m
+                        continue
+                    ps = env.planar_support
+                    assert ps is not None
+                    wb = wb_cache.get(geom_id)
+                    if wb is None:
+                        body_xmat = xmat_cache.get(env.base_body)
+                        if body_xmat is None:
+                            body_xmat = xmat[env.base_body].tolist()
+                            xmat_cache[env.base_body] = body_xmat
+                        wb = ps.world_basis(body_xmat)
+                        wb_cache[geom_id] = wb
+                    inv = 1.0 / norm
+                    total += ps.width_world_basis(wb, dx * inv, dy * inv, dz * inv)
+                widths[idx] = total
+            return widths
+        if self._env_hulls_padded is not None and self._env_slacks is not None:
+            return self._side_envelope_widths(
+                data, self._pair_env_slot1[pair_indices], directions_world
+            ) + self._side_envelope_widths(
+                data, self._pair_env_slot2[pair_indices], directions_world
+            )
+        widths = np.empty(count, dtype=float)
+        for idx, pair_index in enumerate(pair_indices):
+            direction = directions_world[idx]
+            widths[idx] = self._envelope_width_for(
+                data, self.pair_env1[int(pair_index)], direction
+            ) + self._envelope_width_for(
+                data, self.pair_env2[int(pair_index)], direction
+            )
+        return widths
+
+
+def _world_aabbs(
+    model: mj.MjModel,
+    data: mj.MjData,
+    centers: np.ndarray | None = None,
+    halves: np.ndarray | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    local_centers = model.geom_aabb[:, :3] if centers is None else centers
+    local_halves = model.geom_aabb[:, 3:] if halves is None else halves
+    rotations = data.geom_xmat.reshape(model.ngeom, 3, 3)
+    world_centers = data.geom_xpos + np.einsum("nij,nj->ni", rotations, local_centers)
+    world_halves = np.einsum("nij,nj->ni", np.abs(rotations), local_halves)
+    return world_centers - world_halves, world_centers + world_halves
+
+
+@dataclass
+class _SweepState:
+    configuration_checks: int = 0
+    distance_queries: int = 0
+    worst_pair: dict[str, object] | None = None
+    worst_certified_clearance: float = float("inf")
+
+
+def _pair_evidence(
+    model: mj.MjModel,
+    pair: _SafetyPair,
+    distance: float,
+    envelope: float,
+    displacement: float,
+    parameters: dict[str, float],
+    *,
+    distance_source: str = "mujoco_geom_distance",
+    geom_names: tuple[str, ...] | None = None,
+) -> dict[str, object]:
+    geom1_name = (
+        geom_names[pair.geom1]
+        if geom_names is not None
+        else _geom_name(model, pair.geom1)
+    )
+    geom2_name = (
+        geom_names[pair.geom2]
+        if geom_names is not None
+        else _geom_name(model, pair.geom2)
+    )
+    return {
+        "kind": pair.kind,
+        "arm1": pair.arm1,
+        "arm2": pair.arm2,
+        "geom1": geom1_name,
+        "geom2": geom2_name,
+        "distance_m": float(distance),
+        "distance_source": distance_source,
+        "gripper_envelope_m": float(envelope),
+        "displacement_bound_m": float(displacement),
+        "certified_clearance_m": float(distance - envelope - displacement),
+        "cell_center_parameters": parameters,
+    }
+
+
+def prepare_safety_geometry(mirror) -> _SafetyModelGeometry:
+    """Build reusable geometry once per compiled mirror, without inspecting a command."""
+    if mirror._safety_geometry is None:
+        mirror._safety_geometry = _SafetyModelGeometry(
+            mirror.model, mirror.data, mirror.arms, mirror.grippers
+        )
+    return mirror._safety_geometry
+
+
+def inspect_xarm_batch(
+    mirror: XArmMirrorModel,
+    targets: Mapping[str, Pose],
+    safety_config: XArmSafetyConfig | None,
+) -> XArmBatchInspection:
+    """Inspect all requested arm targets on one synchronized mirror snapshot.
+
+    The collision certificate covers every configuration in a tensor product of
+    independent per-arm linear joint interpolation cells. Cells are adaptively
+    subdivided whenever the conservative rotational displacement bound cannot
+    establish the configured clearance. Failure to resolve that uncertainty is
+    a rejection, never an approval.
+    """
+
+    def batch(
+        status: str,
+        reason: str,
+        evidence: dict[str, object],
+        arm_reasons: dict[str, str] | None = None,
+        solutions: dict[str, tuple[float, ...]] | None = None,
+        arm_evidence: dict[str, dict[str, object]] | None = None,
+    ) -> XArmBatchInspection:
+        reasons = arm_reasons or {}
+        joints = solutions or {}
+        details = arm_evidence or {}
+        return XArmBatchInspection(
+            status,
+            reason,
+            evidence,
+            {
+                arm_id: XArmBatchTargetInspection(
+                    joints.get(arm_id, ()),
+                    reasons.get(arm_id, ""),
+                    details.get(arm_id, {}),
+                )
+                for arm_id in targets
+            },
+        )
+
+    if not isinstance(safety_config, XArmSafetyConfig):
+        return batch(
+            "reject",
+            "safety_config_invalid",
+            {"stage": "configuration", "fail_closed": True},
+            {arm_id: "safety_config_invalid" for arm_id in targets},
+        )
+    unknown = sorted(set(targets) - set(mirror.arms))
+    if unknown or not targets:
+        return batch(
+            "reject",
+            "invalid_target_set",
+            {"stage": "targets", "unknown_targets": unknown, "fail_closed": True},
+            {arm_id: "invalid_target_set" for arm_id in targets},
+        )
+    missing_bounds = sorted(set(mirror.arms) - set(safety_config.tcp_bounds_m))
+    extra_bounds = sorted(set(safety_config.tcp_bounds_m) - set(mirror.arms))
+    if missing_bounds or extra_bounds:
+        return batch(
+            "reject",
+            "safety_config_incomplete",
+            {
+                "stage": "configuration",
+                "missing_tcp_bounds": missing_bounds,
+                "extra_tcp_bounds": extra_bounds,
+                "fail_closed": True,
+            },
+            {arm_id: "safety_config_incomplete" for arm_id in targets},
+        )
+    if safety_config.gripper_motion_model == "unmodeled":
+        return batch(
+            "reject",
+            "unmodeled_gripper_motion",
+            {
+                "stage": "gripper_motion",
+                "gripper_motion_model": safety_config.gripper_motion_model,
+                "fail_closed": True,
+            },
+            {arm_id: "unmodeled_gripper_motion" for arm_id in targets},
+        )
+
+    bounds_details: dict[str, dict[str, object]] = {}
+    violating = []
+    for arm_id, target in targets.items():
+        bounds = safety_config.tcp_bounds_m[arm_id]
+        violations = bounds.violations(target.position)
+        bounds_details[arm_id] = {
+            "tcp_bounds": {
+                **bounds.evidence(),
+                "inside": not violations,
+                "violations": violations,
+                "frame": "body_root",
+                "unit": "m",
+            }
+        }
+        if violations:
+            violating.append(arm_id)
+    if violating:
+        return batch(
+            "reject",
+            "tcp_outside_workspace_bounds",
+            {
+                "stage": "cheap_tcp_bounds",
+                "violating_arms": violating,
+                "collision_model": "not_evaluated_after_cheap_reject",
+            },
+            {
+                arm_id: "tcp_outside_workspace_bounds"
+                if arm_id in violating
+                else "batch_not_evaluated_after_bounds_reject"
+                for arm_id in targets
+            },
+            arm_evidence=bounds_details,
+        )
+
+    model = mirror.model
+    source = mirror.data
+    scratch = mirror._ik
+    solutions: dict[str, tuple[float, ...]] = {}
+    target_details: dict[str, dict[str, object]] = {
+        arm_id: dict(details) for arm_id, details in bounds_details.items()
+    }
+    ik_failures = []
+    for arm_id, target in targets.items():
+        binding = mirror.arms[arm_id]
+        solved = solve_xarm_tcp_ik(model, source, scratch, binding, target)
+        target_details[arm_id]["ik"] = {"converged": solved}
+        if solved:
+            solutions[arm_id] = tuple(float(v) for v in scratch.qpos[binding.qpos])
+        else:
+            ik_failures.append(arm_id)
+    if ik_failures:
+        return batch(
+            "reject",
+            "ik_no_convergence",
+            {"stage": "inverse_kinematics", "failed_arms": ik_failures},
+            {
+                arm_id: "ik_no_convergence"
+                if arm_id in ik_failures
+                else "batch_rejected_by_other_arm"
+                for arm_id in targets
+            },
+            solutions,
+            target_details,
+        )
+
+    geometry_checked = prepare_safety_geometry(mirror)
+
+    initial: dict[str, np.ndarray] = {
+        arm_id: source.qpos[binding.qpos].astype(float).copy()
+        for arm_id, binding in mirror.arms.items()
+    }
+    final: dict[str, np.ndarray] = {
+        arm_id: initial[arm_id].copy() for arm_id in mirror.arms
+    }
+    for arm_id, joints in solutions.items():
+        final[arm_id] = np.asarray(joints, dtype=float)
+    deltas = {arm_id: final[arm_id] - initial[arm_id] for arm_id in mirror.arms}
+    moving = [
+        arm_id for arm_id in targets if float(np.max(np.abs(deltas[arm_id]))) > 1e-12
+    ]
+
+    state = _SweepState()
+    unresolved: dict[str, object] | None = None
+    violation: dict[str, object] | None = None
+    unsupported: str | None = None
+    budget_reason: str | None = None
+    deepest_level = 0
+
+    margin = safety_config.collision_margin_m
+    use_full_envelope = safety_config.gripper_motion_model == "full_travel_envelope"
+    pairs = geometry_checked.pairs
+    pair_count = len(pairs)
+    all_pair_indices = np.arange(pair_count, dtype=int)
+    geom_names = geometry_checked.geom_names
+    pair_geom1 = geometry_checked.pair_geom1
+    pair_geom2 = geometry_checked.pair_geom2
+    pair_env1 = geometry_checked.pair_env1
+    pair_env2 = geometry_checked.pair_env2
+    use_settled_bound = safety_config.gripper_motion_model == "bounded_at_snapshot"
+    pair_envelope_scalar = geometry_checked.pair_envelope_scalar
+    pair_envelope_scalar_tuple = geometry_checked.pair_envelope_scalar_tuple
+    pair_settled_bounds = geometry_checked.pair_settled_bounds
+    pair_settled_bounds_tuple = geometry_checked.pair_settled_bounds_tuple
+    aabb_centers = geometry_checked.geom_aabb_centers
+    aabb_halves = geometry_checked.geom_aabb_halves
+    geom_aabb_tuples = geometry_checked.geom_aabb_tuples
+    independent_arms = geometry_checked.arms_kinematically_independent
+    moving_set = frozenset(moving)
+    arm_positions = {
+        arm_id: index for index, arm_id in enumerate(geometry_checked.arm_order)
+    }
+    arm_pair_displacements: dict[str, np.ndarray] = {}
+    for arm_id in moving:
+        arm_index = arm_positions[arm_id]
+        geom_disp = geometry_checked.coefficients[arm_id] @ np.abs(deltas[arm_id])
+        pair_disp = np.where(
+            geometry_checked.pair_arm1 == arm_index, geom_disp[pair_geom1], 0.0
+        )
+        pair_disp += np.where(
+            geometry_checked.pair_arm2 == arm_index, geom_disp[pair_geom2], 0.0
+        )
+        arm_pair_displacements[arm_id] = pair_disp
+    arm_pair_displacements_list: dict[str, list[float]] | None = None
+
+    moving_mask = np.zeros(pair_count, dtype=bool)
+    for arm_id in moving:
+        arm_index = arm_positions[arm_id]
+        moving_mask |= (geometry_checked.pair_arm1 == arm_index) | (
+            geometry_checked.pair_arm2 == arm_index
+        )
+    stationary_mask = ~moving_mask
+    moving_pair_indices = np.flatnonzero(moving_mask) if moving else all_pair_indices
+    has_stationary_pairs = bool(moving and np.any(stationary_mask))
+    stationary_worst = float("inf")
+    stationary_pair: dict[str, object] | None = None
+    stationary_certified = not has_stationary_pairs
+
+    fromto = np.empty(6, dtype=float)
+    empty_indices = np.empty(0, dtype=int)
+    zero_all_envelopes = (
+        np.zeros(pair_count, dtype=float)
+        if not use_full_envelope and not use_settled_bound
+        else None
+    )
+    # Per-batch caches (strictly local to this inspect_xarm_batch call):
+    # - exact_pair_cache: (pair_index, t_arm1, t_arm2) -> (distance, envelope)
+    # - geom_aabb_cache: (geom_id, t_arm_or_none) -> (min_xyz, max_xyz) 6-tuple
+    # - env_world_basis_cache: (geom_id, t_arm_or_none) -> 6-float world planar basis
+    # When arm kinematic subtrees are disjoint, each geom's world AABB and its
+    # gripper base orientation depend only on its own arm's parameter t within
+    # this batch (never shared across arms, distinct poses, or distinct batches).
+    exact_pair_cache: dict[tuple[int, float, float | None], tuple[float, float]] = {}
+    geom_aabb_cache: dict[
+        tuple[int, float | None], tuple[float, float, float, float, float, float]
+    ] = {}
+    env_world_basis_cache: dict[
+        tuple[int, float | None], tuple[float, float, float, float, float, float]
+    ] = {}
+    arm_qpos_cache: dict[tuple[str, float], np.ndarray] = {
+        (arm_id, 0.0): initial[arm_id] for arm_id in moving
+    }
+    arm_qpos_targets: dict[str, slice | np.ndarray] = {}
+    for arm_id in moving:
+        qpos_idx = mirror.arms[arm_id].qpos
+        if len(qpos_idx) > 0 and np.array_equal(
+            qpos_idx, np.arange(int(qpos_idx[0]), int(qpos_idx[0]) + len(qpos_idx))
+        ):
+            arm_qpos_targets[arm_id] = slice(
+                int(qpos_idx[0]), int(qpos_idx[0]) + len(qpos_idx)
+            )
+        else:
+            arm_qpos_targets[arm_id] = qpos_idx
+
+    scratch.qpos[:] = source.qpos
+    scratch_arm_t: dict[str, float] = {arm_id: 0.0 for arm_id in moving}
+    scratch_kin_key: tuple[float, ...] | None = None
+    scratch_geom_xpos = scratch.geom_xpos
+    scratch_geom_xmat = scratch.geom_xmat
+    scratch_xmat = scratch.xmat
+
+    def ensure_kinematics(kin_key: tuple[float, ...]) -> None:
+        nonlocal scratch_kin_key
+        if scratch_kin_key == kin_key:
+            return
+        for arm_id, t_val in zip(moving, kin_key, strict=True):
+            if t_val != scratch_arm_t[arm_id]:
+                q_key = (arm_id, t_val)
+                q_vals = arm_qpos_cache.get(q_key)
+                if q_vals is None:
+                    q_vals = initial[arm_id] + t_val * deltas[arm_id]
+                    arm_qpos_cache[q_key] = q_vals
+                scratch.qpos[arm_qpos_targets[arm_id]] = q_vals
+                scratch_arm_t[arm_id] = t_val
+        mj.mj_kinematics(model, scratch)
+        scratch_kin_key = kin_key
+
+    def env_width_unit(
+        kin_key: tuple[float, ...],
+        geom_id: int,
+        envelope: _GripperEnvelope | None,
+        t_key: float | None,
+        dx: float,
+        dy: float,
+        dz: float,
+    ) -> float:
+        if envelope is None:
+            return 0.0
+        ps = envelope.planar_support
+        if ps is not None:
+            if independent_arms:
+                b_key = (geom_id, t_key)
+                wb = env_world_basis_cache.get(b_key)
+                if wb is None:
+                    ensure_kinematics(kin_key)
+                    wb = ps.world_basis(scratch_xmat[envelope.base_body].tolist())
+                    env_world_basis_cache[b_key] = wb
+            else:
+                ensure_kinematics(kin_key)
+                wb = ps.world_basis(scratch_xmat[envelope.base_body].tolist())
+            return ps.width_world_basis(wb, dx, dy, dz)
+        ensure_kinematics(kin_key)
+        return geometry_checked._envelope_width_for(
+            scratch, envelope, np.array((dx, dy, dz), dtype=float)
+        )
+
+    def geom_aabb_cached(
+        kin_key: tuple[float, ...],
+        geom_id: int,
+        t_key: float | None,
+    ) -> tuple[float, float, float, float, float, float]:
+        if independent_arms:
+            key = (geom_id, t_key)
+            cached_box = geom_aabb_cache.get(key)
+            if cached_box is not None:
+                return cached_box
+        ensure_kinematics(kin_key)
+        px, py, pz = scratch_geom_xpos[geom_id].tolist()
+        r00, r01, r02, r10, r11, r12, r20, r21, r22 = scratch_geom_xmat[
+            geom_id
+        ].tolist()
+        cx, cy, cz, hx, hy, hz = geom_aabb_tuples[geom_id]
+        wcx = px + r00 * cx + r01 * cy + r02 * cz
+        wcy = py + r10 * cx + r11 * cy + r12 * cz
+        wcz = pz + r20 * cx + r21 * cy + r22 * cz
+        whx = abs(r00) * hx + abs(r01) * hy + abs(r02) * hz
+        why = abs(r10) * hx + abs(r11) * hy + abs(r12) * hz
+        whz = abs(r20) * hx + abs(r21) * hy + abs(r22) * hz
+        box = (
+            wcx - whx,
+            wcy - why,
+            wcz - whz,
+            wcx + whx,
+            wcy + why,
+            wcz + whz,
+        )
+        if independent_arms:
+            geom_aabb_cache[(geom_id, t_key)] = box
+        return box
+
+    def scan_configuration(
+        parameters: dict[str, float],
+        radius: dict[str, float],
+        active_indices: np.ndarray,
+        *,
+        record_stationary: bool = False,
+    ) -> tuple[
+        str,
+        np.ndarray,
+        dict[str, object] | None,
+        float,
+        dict[str, object] | None,
+    ]:
+        """Scan one cell center over ``active_indices`` and classify its certificate."""
+        nonlocal violation, unsupported, budget_reason
+        nonlocal stationary_worst, stationary_pair, stationary_certified
+        nonlocal arm_pair_displacements_list
+        state.configuration_checks += 1
+
+        active_count = len(active_indices)
+        if active_count == 0:
+            return "safe", active_indices, None, float("inf"), None
+
+        kin_key = tuple(parameters.get(arm_id, 0.0) for arm_id in moving)
+
+        safe_worst = float("inf")
+        safe_worst_spec: tuple[int, float, float, float, str] | None = None
+        local_stationary_worst = float("inf")
+        local_stationary_spec: tuple[int, float, float, float, str] | None = None
+        failed_entries: list[tuple[int, float, float]] = []
+
+        if active_count <= 16:
+            if arm_pair_displacements_list is None:
+                arm_pair_displacements_list = {
+                    arm_id: arr.tolist()
+                    for arm_id, arr in arm_pair_displacements.items()
+                }
+            moving_arm_radii: list[tuple[float, list[float]]] = [
+                (arm_radius, arm_pair_displacements_list[arm_id])
+                for arm_id in moving
+                if (arm_radius := radius.get(arm_id, 0.0)) > 0.0
+            ]
+
+            for pair_index in active_indices.tolist():
+                pair = pairs[pair_index]
+                t1_key = (
+                    parameters.get(pair.arm1, 0.0) if pair.arm1 in moving_set else None
+                )
+                t2_key = (
+                    parameters.get(pair.arm2, 0.0)
+                    if pair.arm2 is not None and pair.arm2 in moving_set
+                    else None
+                )
+                min1x, min1y, min1z, max1x, max1y, max1z = geom_aabb_cached(
+                    kin_key, pair.geom1, t1_key
+                )
+                min2x, min2y, min2z, max2x, max2y, max2z = geom_aabb_cached(
+                    kin_key, pair.geom2, t2_key
+                )
+                d1x = min1x - max2x
+                d2x = min2x - max1x
+                if d2x > 0.0:
+                    sx = d2x
+                    vx = d2x
+                elif d1x > 0.0:
+                    sx = d1x
+                    vx = -d1x
+                else:
+                    sx = 0.0
+                    vx = 0.0
+                d1y = min1y - max2y
+                d2y = min2y - max1y
+                if d2y > 0.0:
+                    sy = d2y
+                    vy = d2y
+                elif d1y > 0.0:
+                    sy = d1y
+                    vy = -d1y
+                else:
+                    sy = 0.0
+                    vy = 0.0
+                d1z = min1z - max2z
+                d2z = min2z - max1z
+                if d2z > 0.0:
+                    sz = d2z
+                    vz = d2z
+                elif d1z > 0.0:
+                    sz = d1z
+                    vz = -d1z
+                else:
+                    sz = 0.0
+                    vz = 0.0
+
+                aabb_d2 = sx * sx + sy * sy + sz * sz
+                aabb_dist = sqrt(aabb_d2)
+                pair_disp = 0.0
+                for arm_radius, arm_disp_list in moving_arm_radii:
+                    pair_disp += arm_radius * arm_disp_list[pair_index]
+                if use_full_envelope:
+                    pair_env = pair_envelope_scalar_tuple[pair_index]
+                elif use_settled_bound:
+                    pair_env = pair_settled_bounds_tuple[pair_index]
+                else:
+                    pair_env = 0.0
+
+                thresh = margin + pair_disp + pair_env
+                is_safe = aabb_d2 > thresh * thresh
+                if (
+                    not is_safe
+                    and use_full_envelope
+                    and aabb_dist > margin + pair_disp
+                    and aabb_dist > 1e-12
+                    and pair_env > 0.0
+                ):
+                    inv_dist = 1.0 / aabb_dist
+                    dx = vx * inv_dist
+                    dy = vy * inv_dist
+                    dz = vz * inv_dist
+                    dir_env = env_width_unit(
+                        kin_key,
+                        pair.geom1,
+                        pair_env1[pair_index],
+                        t1_key,
+                        dx,
+                        dy,
+                        dz,
+                    ) + env_width_unit(
+                        kin_key,
+                        pair.geom2,
+                        pair_env2[pair_index],
+                        t2_key,
+                        dx,
+                        dy,
+                        dz,
+                    )
+                    if aabb_dist - dir_env - pair_disp > margin:
+                        pair_env = dir_env
+                        is_safe = True
+
+                if is_safe:
+                    certified = aabb_dist - pair_env - pair_disp
+                    if certified < safe_worst:
+                        safe_worst = certified
+                        safe_worst_spec = (
+                            pair_index,
+                            aabb_dist,
+                            pair_env,
+                            pair_disp,
+                            "oriented_aabb_lower_bound",
+                        )
+                    if (
+                        record_stationary
+                        and stationary_mask[pair_index]
+                        and certified < local_stationary_worst
+                    ):
+                        local_stationary_worst = certified
+                        local_stationary_spec = (
+                            pair_index,
+                            aabb_dist,
+                            pair_env,
+                            pair_disp,
+                            "oriented_aabb_lower_bound",
+                        )
+                else:
+                    failed_entries.append((pair_index, pair_disp, pair_env))
+        else:
+            ensure_kinematics(kin_key)
+            is_all_pairs = active_indices is all_pair_indices
+            if is_all_pairs:
+                active_g1 = pair_geom1
+                active_g2 = pair_geom2
+            else:
+                active_g1 = pair_geom1[active_indices]
+                active_g2 = pair_geom2[active_indices]
+            minimum, maximum = _world_aabbs(model, scratch, aabb_centers, aabb_halves)
+            mnx = minimum[:, 0]
+            mny = minimum[:, 1]
+            mnz = minimum[:, 2]
+            mxx = maximum[:, 0]
+            mxy = maximum[:, 1]
+            mxz = maximum[:, 2]
+            dx_arr = np.maximum(
+                mnx[active_g1] - mxx[active_g2], mnx[active_g2] - mxx[active_g1]
+            )
+            np.maximum(dx_arr, 0.0, out=dx_arr)
+            dy_arr = np.maximum(
+                mny[active_g1] - mxy[active_g2], mny[active_g2] - mxy[active_g1]
+            )
+            np.maximum(dy_arr, 0.0, out=dy_arr)
+            dz_arr = np.maximum(
+                mnz[active_g1] - mxz[active_g2], mnz[active_g2] - mxz[active_g1]
+            )
+            np.maximum(dz_arr, 0.0, out=dz_arr)
+            dx_arr *= dx_arr
+            dy_arr *= dy_arr
+            dz_arr *= dz_arr
+            dx_arr += dy_arr
+            dx_arr += dz_arr
+            pair_aabb_d2 = dx_arr
+            pair_aabb_distance = np.sqrt(pair_aabb_d2)
+
+            pair_displacements: np.ndarray | None = None
+            for arm_id in moving:
+                arm_radius = radius.get(arm_id, 0.0)
+                if arm_radius > 0.0:
+                    term = (
+                        arm_radius * arm_pair_displacements[arm_id]
+                        if is_all_pairs
+                        else arm_radius * arm_pair_displacements[arm_id][active_indices]
+                    )
+                    if pair_displacements is None:
+                        pair_displacements = term
+                    else:
+                        pair_displacements += term
+            if pair_displacements is None:
+                pair_displacements = np.zeros(active_count, dtype=float)
+
+            if use_full_envelope:
+                pair_envelopes = (
+                    pair_envelope_scalar
+                    if is_all_pairs
+                    else pair_envelope_scalar[active_indices]
+                )
+            elif use_settled_bound:
+                pair_envelopes = (
+                    pair_settled_bounds
+                    if is_all_pairs
+                    else pair_settled_bounds[active_indices]
+                )
+            else:
+                pair_envelopes = (
+                    zero_all_envelopes
+                    if is_all_pairs and zero_all_envelopes is not None
+                    else np.zeros(active_count, dtype=float)
+                )
+
+            broadphase_thresholds = margin + pair_displacements + pair_envelopes
+            broadphase_safe = (
+                pair_aabb_d2 > broadphase_thresholds * broadphase_thresholds
+            )
+            failed_positions = np.flatnonzero(~broadphase_safe)
+
+            # Refine broadphase with exact directional envelope widths along the
+            # AABB separating hyperplane normal before calling mj_geomDistance.
+            if use_full_envelope and len(failed_positions):
+                failed_dist = pair_aabb_distance[failed_positions]
+                failed_disp = pair_displacements[failed_positions]
+                cand_mask = (
+                    (failed_dist > margin + failed_disp)
+                    & (failed_dist > 1e-12)
+                    & (pair_envelopes[failed_positions] > 0.0)
+                )
+                cand_pos = failed_positions[cand_mask]
+                if len(cand_pos):
+                    mnx_l = mnx.tolist()
+                    mny_l = mny.tolist()
+                    mnz_l = mnz.tolist()
+                    mxx_l = mxx.tolist()
+                    mxy_l = mxy.tolist()
+                    mxz_l = mxz.tolist()
+                    envelopes_copied = False
+                    any_newly_safe = False
+                    for pos in cand_pos.tolist():
+                        pair_index = pos if is_all_pairs else int(active_indices[pos])
+                        pair = pairs[pair_index]
+                        g1 = pair.geom1
+                        g2 = pair.geom2
+                        d1x = mnx_l[g1] - mxx_l[g2]
+                        d2x = mnx_l[g2] - mxx_l[g1]
+                        vx = d2x if d2x > 0.0 else (-d1x if d1x > 0.0 else 0.0)
+                        d1y = mny_l[g1] - mxy_l[g2]
+                        d2y = mny_l[g2] - mxy_l[g1]
+                        vy = d2y if d2y > 0.0 else (-d1y if d1y > 0.0 else 0.0)
+                        d1z = mnz_l[g1] - mxz_l[g2]
+                        d2z = mnz_l[g2] - mxz_l[g1]
+                        vz = d2z if d2z > 0.0 else (-d1z if d1z > 0.0 else 0.0)
+                        dist_val = float(pair_aabb_distance[pos])
+                        inv_dist = 1.0 / dist_val
+                        t1_key = (
+                            parameters.get(pair.arm1, 0.0)
+                            if pair.arm1 in moving_set
+                            else None
+                        )
+                        t2_key = (
+                            parameters.get(pair.arm2, 0.0)
+                            if pair.arm2 is not None and pair.arm2 in moving_set
+                            else None
+                        )
+                        dir_env = env_width_unit(
+                            kin_key,
+                            g1,
+                            pair_env1[pair_index],
+                            t1_key,
+                            vx * inv_dist,
+                            vy * inv_dist,
+                            vz * inv_dist,
+                        ) + env_width_unit(
+                            kin_key,
+                            g2,
+                            pair_env2[pair_index],
+                            t2_key,
+                            vx * inv_dist,
+                            vy * inv_dist,
+                            vz * inv_dist,
+                        )
+                        if dist_val - dir_env - float(pair_displacements[pos]) > margin:
+                            if not envelopes_copied:
+                                pair_envelopes = pair_envelopes.copy()
+                                envelopes_copied = True
+                            pair_envelopes[pos] = dir_env
+                            broadphase_safe[pos] = True
+                            any_newly_safe = True
+                    if any_newly_safe:
+                        failed_positions = np.flatnonzero(~broadphase_safe)
+
+            broadphase_certified = (
+                pair_aabb_distance - pair_envelopes - pair_displacements
+            )
+            if len(failed_positions) == 0:
+                safe_best_pos = int(np.argmin(broadphase_certified))
+                safe_worst = float(broadphase_certified[safe_best_pos])
+                best_pair_idx = (
+                    safe_best_pos
+                    if is_all_pairs
+                    else int(active_indices[safe_best_pos])
+                )
+                safe_worst_spec = (
+                    best_pair_idx,
+                    float(pair_aabb_distance[safe_best_pos]),
+                    float(pair_envelopes[safe_best_pos]),
+                    float(pair_displacements[safe_best_pos]),
+                    "oriented_aabb_lower_bound",
+                )
+                if record_stationary:
+                    stat_safe = np.flatnonzero(
+                        stationary_mask
+                        if is_all_pairs
+                        else stationary_mask[active_indices]
+                    )
+                    if len(stat_safe):
+                        stat_pos = int(
+                            stat_safe[int(np.argmin(broadphase_certified[stat_safe]))]
+                        )
+                        local_stationary_worst = float(broadphase_certified[stat_pos])
+                        local_stationary_spec = (
+                            stat_pos if is_all_pairs else int(active_indices[stat_pos]),
+                            float(pair_aabb_distance[stat_pos]),
+                            float(pair_envelopes[stat_pos]),
+                            float(pair_displacements[stat_pos]),
+                            "oriented_aabb_lower_bound",
+                        )
+            else:
+                safe_positions = np.flatnonzero(broadphase_safe)
+                if len(safe_positions):
+                    safe_best_pos = int(
+                        safe_positions[
+                            int(np.argmin(broadphase_certified[safe_positions]))
+                        ]
+                    )
+                    safe_worst = float(broadphase_certified[safe_best_pos])
+                    safe_worst_spec = (
+                        safe_best_pos
+                        if is_all_pairs
+                        else int(active_indices[safe_best_pos]),
+                        float(pair_aabb_distance[safe_best_pos]),
+                        float(pair_envelopes[safe_best_pos]),
+                        float(pair_displacements[safe_best_pos]),
+                        "oriented_aabb_lower_bound",
+                    )
+                    if record_stationary:
+                        stat_safe = safe_positions[
+                            stationary_mask[safe_positions]
+                            if is_all_pairs
+                            else stationary_mask[active_indices[safe_positions]]
+                        ]
+                        if len(stat_safe):
+                            stat_pos = int(
+                                stat_safe[
+                                    int(np.argmin(broadphase_certified[stat_safe]))
+                                ]
+                            )
+                            local_stationary_worst = float(
+                                broadphase_certified[stat_pos]
+                            )
+                            local_stationary_spec = (
+                                stat_pos
+                                if is_all_pairs
+                                else int(active_indices[stat_pos]),
+                                float(pair_aabb_distance[stat_pos]),
+                                float(pair_envelopes[stat_pos]),
+                                float(pair_displacements[stat_pos]),
+                                "oriented_aabb_lower_bound",
+                            )
+                for pos in failed_positions.tolist():
+                    pair_index = pos if is_all_pairs else int(active_indices[pos])
+                    failed_entries.append(
+                        (
+                            pair_index,
+                            float(pair_displacements[pos]),
+                            float(pair_envelopes[pos]),
+                        )
+                    )
+
+        uncertain_list: list[int] = []
+        uncertain_worst = float("inf")
+        uncertain_worst_spec: tuple[int, float, float, float] | None = None
+
+        for pair_index, pair_displacement, fallback_env in failed_entries:
+            pair = pairs[pair_index]
+            t1 = parameters.get(pair.arm1, 0.0)
+            t2 = None if pair.arm2 is None else parameters.get(pair.arm2, 0.0)
+            cache_key = (pair_index, t1, t2)
+            cached = exact_pair_cache.get(cache_key)
+            if cached is not None:
+                distance, envelope = cached
+            else:
+                if state.distance_queries >= safety_config.max_distance_queries:
+                    budget_reason = "distance_query_budget_exhausted"
+                    return "budget", empty_indices, None, safe_worst, None
+                ensure_kinematics(kin_key)
+                state.distance_queries += 1
+                fromto.fill(0.0)
+                try:
+                    distance = float(
+                        mj.mj_geomDistance(
+                            model, scratch, pair.geom1, pair.geom2, 0.5, fromto
+                        )
+                    )
+                except Exception as error:  # MuJoCo raises for unsupported pairs.
+                    unsupported = f"{type(error).__name__}: {error}"
+                    return "unsupported", empty_indices, None, safe_worst, None
+                if use_full_envelope:
+                    if distance >= 1e-12:
+                        f0, f1, f2, f3, f4, f5 = fromto.tolist()
+                        dx = f3 - f0
+                        dy = f4 - f1
+                        dz = f5 - f2
+                        norm = sqrt(dx * dx + dy * dy + dz * dz)
+                        if norm > 1e-12:
+                            inv = 1.0 / norm
+                            t1_key = t1 if pair.arm1 in moving_set else None
+                            t2_key = (
+                                t2
+                                if pair.arm2 is not None and pair.arm2 in moving_set
+                                else None
+                            )
+                            envelope = env_width_unit(
+                                kin_key,
+                                pair.geom1,
+                                pair_env1[pair_index],
+                                t1_key,
+                                dx * inv,
+                                dy * inv,
+                                dz * inv,
+                            ) + env_width_unit(
+                                kin_key,
+                                pair.geom2,
+                                pair_env2[pair_index],
+                                t2_key,
+                                dx * inv,
+                                dy * inv,
+                                dz * inv,
+                            )
+                        else:
+                            envelope = pair_envelope_scalar_tuple[pair_index]
+                    else:
+                        envelope = pair_envelope_scalar_tuple[pair_index]
+                else:
+                    envelope = fallback_env
+                exact_pair_cache[cache_key] = (distance, envelope)
+
+            certified = distance - envelope - pair_displacement
+            if distance <= margin + envelope:
+                violation = _pair_evidence(
+                    model,
+                    pair,
+                    distance,
+                    envelope,
+                    pair_displacement,
+                    parameters,
+                    geom_names=geom_names,
+                )
+                return "violation", empty_indices, None, safe_worst, None
+            if certified <= margin:
+                uncertain_list.append(pair_index)
+                if certified < uncertain_worst:
+                    uncertain_worst = certified
+                    uncertain_worst_spec = (
+                        pair_index,
+                        distance,
+                        envelope,
+                        pair_displacement,
+                    )
+            else:
+                if certified < safe_worst:
+                    safe_worst = certified
+                    safe_worst_spec = (
+                        pair_index,
+                        distance,
+                        envelope,
+                        pair_displacement,
+                        "mujoco_geom_distance",
+                    )
+                if (
+                    record_stationary
+                    and stationary_mask[pair_index]
+                    and certified < local_stationary_worst
+                ):
+                    local_stationary_worst = certified
+                    local_stationary_spec = (
+                        pair_index,
+                        distance,
+                        envelope,
+                        pair_displacement,
+                        "mujoco_geom_distance",
+                    )
+
+        safe_pair_ev: dict[str, object] | None = None
+        if safe_worst_spec is not None:
+            p_idx, dist_m, env_m, disp_m, src = safe_worst_spec
+            safe_pair_ev = _pair_evidence(
+                model,
+                pairs[p_idx],
+                dist_m,
+                env_m,
+                disp_m,
+                parameters,
+                distance_source=src,
+                geom_names=geom_names,
+            )
+
+        if record_stationary:
+            stationary_worst = local_stationary_worst
+            if local_stationary_spec is not None:
+                p_idx, dist_m, env_m, disp_m, src = local_stationary_spec
+                stationary_pair = _pair_evidence(
+                    model,
+                    pairs[p_idx],
+                    dist_m,
+                    env_m,
+                    disp_m,
+                    parameters,
+                    distance_source=src,
+                    geom_names=geom_names,
+                )
+            stationary_certified = True
+
+        if uncertain_list:
+            uncertain_ev = None
+            if uncertain_worst_spec is not None:
+                p_idx, dist_m, env_m, disp_m = uncertain_worst_spec
+                uncertain_ev = _pair_evidence(
+                    model,
+                    pairs[p_idx],
+                    dist_m,
+                    env_m,
+                    disp_m,
+                    parameters,
+                    geom_names=geom_names,
+                )
+            return (
+                "uncertain",
+                np.array(uncertain_list, dtype=int),
+                uncertain_ev,
+                safe_worst,
+                safe_pair_ev,
+            )
+        return "safe", empty_indices, None, safe_worst, safe_pair_ev
+
+    zero_radii = {arm_id: 0.0 for arm_id in mirror.arms}
+    probed_corners: set[tuple[float, ...]] = set()
+
+    def probe_corners(
+        combinations: Sequence[tuple[float, ...]],
+        active_indices: np.ndarray,
+        *,
+        preserve_violation: bool = False,
+    ) -> str:
+        """Lazily probe endpoint corners on demand, respecting budgets."""
+        nonlocal violation, budget_reason
+        saved_violation = violation
+        saved_budget = budget_reason
+        for combination in combinations:
+            if combination in probed_corners:
+                continue
+            if state.configuration_checks >= safety_config.max_configuration_checks:
+                if preserve_violation:
+                    violation = saved_violation
+                    budget_reason = saved_budget
+                    return "violation"
+                budget_reason = "configuration_check_budget_exhausted"
+                return "budget"
+            probed_corners.add(combination)
+            parameters = {
+                arm_id: float(value)
+                for arm_id, value in zip(moving, combination, strict=True)
+            }
+            status, _, _, _, _ = scan_configuration(
+                parameters, zero_radii, active_indices
+            )
+            if status == "violation":
+                if preserve_violation and saved_violation is not None:
+                    new_dist = (
+                        float(cast(float, violation["distance_m"]))
+                        if violation
+                        else float("inf")
+                    )
+                    old_dist = float(cast(float, saved_violation["distance_m"]))
+                    if new_dist < old_dist:
+                        saved_violation = violation
+                        if new_dist < 0.0:
+                            return "violation"
+                    else:
+                        violation = saved_violation
+                else:
+                    return "violation"
+            elif status != "safe":
+                if preserve_violation:
+                    violation = saved_violation
+                    budget_reason = saved_budget
+                    return "violation"
+                return status
+        if preserve_violation:
+            violation = saved_violation
+            budget_reason = saved_budget
+            return "violation"
+        return "safe"
+
+    def touching_corners(
+        intervals: tuple[tuple[float, float], ...],
+    ) -> list[tuple[float, ...]]:
+        """Return corners of [0, 1]^k incident to ``intervals``, target-first."""
+        axis_corners: list[tuple[float, ...]] = []
+        for lower, upper in intervals:
+            pts = []
+            if upper == 1.0:
+                pts.append(1.0)
+            if lower == 0.0:
+                pts.append(0.0)
+            if not pts:
+                return []
+            axis_corners.append(tuple(pts))
+        return list(product(*axis_corners))
+
+    minimum_depth = (
+        safety_config.initial_sweep_substeps.bit_length() - 1 if moving else 0
+    )
+    max_depth = safety_config.max_sweep_substeps.bit_length() - 1 if moving else 0
+
+    # Build the initial grid directly at ``minimum_depth`` (avoiding redundant
+    # coarser scans whose children would still have to be evaluated).
+    # Each queue entry is (intervals, active_indices, inherited_worst, inherited_pair).
+    level_cells: list[
+        tuple[
+            tuple[tuple[float, float], ...],
+            np.ndarray | None,
+            float,
+            dict[str, object] | None,
+        ]
+    ] = []
+    if not moving:
+        level_cells.append(((), all_pair_indices, float("inf"), None))
+    else:
+        substeps = safety_config.initial_sweep_substeps
+        # Visit target-adjacent cells first so endpoint/approach collisions reject
+        # immediately before scanning start-side cells.
+        axis_intervals = tuple(
+            (i / substeps, (i + 1) / substeps) for i in range(substeps - 1, -1, -1)
+        )
+        for cell in product(axis_intervals, repeat=len(moving)):
+            level_cells.append((tuple(cell), None, float("inf"), None))
+
+    sweep_status = "safe"
+    depth = minimum_depth
+    while level_cells and sweep_status == "safe":
+        next_level_cells: list[
+            tuple[
+                tuple[tuple[float, float], ...],
+                np.ndarray | None,
+                float,
+                dict[str, object] | None,
+            ]
+        ] = []
+        for intervals, cell_active, inherited_worst, inherited_pair in level_cells:
+            if state.configuration_checks >= safety_config.max_configuration_checks:
+                budget_reason = "configuration_check_budget_exhausted"
+                sweep_status = "budget"
+                break
+            deepest_level = max(deepest_level, depth)
+            center = {}
+            radius = {}
+            for arm_id, (lower, upper) in zip(moving, intervals, strict=True):
+                center[arm_id] = 0.5 * (lower + upper)
+                radius[arm_id] = 0.5 * (upper - lower)
+            for arm_id in mirror.arms:
+                radius.setdefault(arm_id, 0.0)
+
+            record_stationary = False
+            if cell_active is None:
+                if stationary_certified:
+                    active_indices = moving_pair_indices
+                    if stationary_worst < inherited_worst:
+                        inherited_worst = stationary_worst
+                        inherited_pair = stationary_pair
+                else:
+                    active_indices = all_pair_indices
+                    record_stationary = has_stationary_pairs
+            else:
+                active_indices = cell_active
+
+            status, uncertain_indices, uncertain_ev, safe_worst, safe_pair = (
+                scan_configuration(
+                    center, radius, active_indices, record_stationary=record_stationary
+                )
+            )
+            if status == "safe":
+                if inherited_worst < safe_worst:
+                    cell_worst = inherited_worst
+                    cell_pair = inherited_pair
+                else:
+                    cell_worst = safe_worst
+                    cell_pair = safe_pair
+                if cell_worst < state.worst_certified_clearance:
+                    state.worst_certified_clearance = cell_worst
+                    state.worst_pair = cell_pair
+                continue
+            if status == "violation":
+                # Surface a penetrating endpoint collision immediately when a
+                # cell only observed a positive margin violation.
+                if (
+                    moving
+                    and violation is not None
+                    and float(cast(float, violation["distance_m"])) >= 0.0
+                ):
+                    target_corner = (1.0,) * len(moving)
+                    violation_corners = list(touching_corners(intervals))
+                    if target_corner not in violation_corners:
+                        violation_corners.insert(0, target_corner)
+                    corner_active = (
+                        moving_pair_indices
+                        if stationary_certified
+                        else all_pair_indices
+                    )
+                    probe_corners(
+                        violation_corners, corner_active, preserve_violation=True
+                    )
+                sweep_status = "violation"
+                break
+            if status != "uncertain":
+                sweep_status = status
+                break
+
+            if inherited_worst < safe_worst:
+                next_worst = inherited_worst
+                next_pair = inherited_pair
+            else:
+                next_worst = safe_worst
+                next_pair = safe_pair
+
+            # Probe corners incident to deeply uncertain or terminal cells using
+            # only the remaining uncertain pairs (all other pairs are already
+            # certified safe on the entire cell, including those corners).
+            if moving and (depth >= minimum_depth + 1 or depth >= max_depth):
+                corners = touching_corners(intervals)
+                if corners:
+                    corner_status = probe_corners(corners, uncertain_indices)
+                    if corner_status != "safe":
+                        sweep_status = corner_status
+                        break
+
+            if depth >= max_depth:
+                unresolved = uncertain_ev
+                sweep_status = "unresolved"
+                break
+
+            choices = []
+            for lower, upper in intervals:
+                middle = 0.5 * (lower + upper)
+                choices.append(((lower, middle), (middle, upper)))
+            for children in product(*choices):
+                child = tuple(tuple(part) for part in children)
+                next_level_cells.append(
+                    (child, uncertain_indices, next_worst, next_pair)
+                )
+        level_cells = next_level_cells
+        depth += 1
+
+    if sweep_status == "unresolved" and budget_reason is None:
+        budget_reason = "sweep_uncertainty_unresolved"
+    evaluated_substeps = 1 << deepest_level
+
+    hardware_assumptions = [
+        "the xArm controller remains inside the certified joint-interpolation envelope",
+        "mirror feedback is fresh and synchronized immediately before dispatch",
+    ]
+    model_evidence: dict[str, object] = {
+        "collision_model": {
+            "geometry": "compiled_mjcf_collision_geoms",
+            "pairs": "moving_arm_links_and_gripper_vs_environment_or_other_arm",
+            "pair_count": len(geometry_checked.pairs),
+            "distance": "mujoco_mj_geomDistance_with_oriented_aabb_broadphase",
+            "same_arm_self_collision": "out_of_scope",
+            "gripper_motion_model": safety_config.gripper_motion_model,
+            "gripper_envelope": {
+                "construction": "sampled_equality_coupled_four_bar_surface_projections_plus_lever_slack",
+                "opening_range_rad": [0.0, XARM_GRIPPER_DRIVER_TRAVEL_RAD],
+                "opening_samples": XARM_GRIPPER_ENVELOPE_SAMPLES,
+                "applies_to": "full_travel_envelope",
+            },
+        },
+        "joint_trajectory_model": {
+            "interpolation": "linear_in_actuated_arm_joint_positions",
+            "synchronization": "cartesian_product_of_independent_arm_cell_indices",
+            "substeps_evaluated": evaluated_substeps,
+            "initial_sweep_substeps": safety_config.initial_sweep_substeps,
+            "max_sweep_substeps": safety_config.max_sweep_substeps,
+        },
+        "hardware_assumptions": hardware_assumptions,
+        "collision_margin_m": safety_config.collision_margin_m,
+        "configuration_checks": state.configuration_checks,
+        "distance_queries": state.distance_queries,
+        "minimum_certified_clearance_m": None
+        if state.worst_certified_clearance == float("inf")
+        else float(state.worst_certified_clearance),
+        "worst_pair": state.worst_pair,
+    }
+    if safety_config.gripper_motion_model == "fixed_at_snapshot":
+        hardware_assumptions.append(
+            "dispatcher has verified that all grippers remain fixed at their snapshot openings"
+        )
+    elif use_settled_bound:
+        hardware_assumptions.append(
+            "free-space simulation: both grippers remain within empirical per-geom displacement bounds until arm commands are replaced"
+        )
+    elif safety_config.gripper_motion_model == "full_travel_envelope":
+        hardware_assumptions.append(
+            "gripper joints remain on the compiled equality-coupled four-bar opening branch"
+        )
+
+    if unsupported:
+        model_evidence.update({"stage": "distance_query", "error": unsupported})
+        return batch(
+            "reject",
+            "unsupported_collision_geometry",
+            model_evidence,
+            {arm_id: "unsupported_collision_geometry" for arm_id in targets},
+            solutions,
+            target_details,
+        )
+    if violation:
+        model_evidence.update({"stage": "swept_collision", "collision_pair": violation})
+        involved = {violation.get("arm1"), violation.get("arm2")}
+        return batch(
+            "reject",
+            "path_clearance_violation",
+            model_evidence,
+            {
+                arm_id: "path_clearance_violation"
+                if arm_id in involved
+                else "batch_rejected_by_other_arm"
+                for arm_id in targets
+            },
+            solutions,
+            target_details,
+        )
+    if budget_reason:
+        model_evidence.update(
+            {
+                "stage": "adaptive_sweep",
+                "unresolved_pair": unresolved,
+                "fail_closed": True,
+            }
+        )
+        return batch(
+            "reject",
+            budget_reason,
+            model_evidence,
+            {arm_id: budget_reason for arm_id in targets},
+            solutions,
+            target_details,
+        )
+
+    model_evidence["stage"] = "adaptive_sweep"
+    return batch(
+        "clear",
+        "",
+        model_evidence,
+        {arm_id: "" for arm_id in targets},
+        solutions,
+        target_details,
+    )
