@@ -871,7 +871,7 @@ class MujocoBackend:
             else:
                 self._bounded_arm_writes.pop(command.target_id, None)
             sent = SendResult(
-                command.target,
+                executed_target,
                 _COMMAND_SPACE,
                 tuple(ctrl),
                 evidence=evidence,

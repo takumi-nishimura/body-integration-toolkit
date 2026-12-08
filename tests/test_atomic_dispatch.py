@@ -857,3 +857,57 @@ def test_slow_sweep_falls_back_despite_small_joint_speed_lower_bound():
         assert _bounded_model_for(sim) == "bounded_at_snapshot"
         assert _bounded_model_for(sim, offset_m=0.01) == "full_travel_envelope"
         assert not sim._bounded_arm_writes
+
+def test_scaled_execution_does_not_wind_up_the_integrator_reference():
+    """Pushing into the wall must not drift the previous-target reference.
+
+    The controller integrates each new target from the last accepted pose. If
+    the echo were the unreachable command rather than the executed scaled pose,
+    the reference would wind up deep inside the wall and even full-reverse input
+    could not produce motion for many ticks.
+    """
+    from tests.xarm_fixtures import (
+        XARM7_ASSETS,
+        XARM7_GRIPPER,
+        dual_xarm7_arms,
+        dual_xarm7_safety,
+        prepared_mujoco_backend,
+    )
+
+    with prepared_mujoco_backend(
+        dual_xarm7_arms(gripper=XARM7_GRIPPER), XARM7_ASSETS,
+        batch_safety_config=dual_xarm7_safety(),
+    ) as sim:
+        sim.advance(2_000_000_000)
+        ref = None
+        for _ in range(15):
+            if ref is None:
+                ref = sim.observe()["left_arm"].pose
+            x, y, z = ref.position
+            target = Pose((x, y - 0.02, z), ref.quaternion_xyzw)
+            batch = sim.send_batch((ArmCommand("left_arm", target, 1),))
+            result = batch.results[0]
+            sent = result.send_result
+            if sent is not None and sent.accepted_target is not None:
+                ref = sent.accepted_target
+            sim.advance(20_000_000)
+        wall_y = sim.observe()["left_arm"].pose.position[1]
+        # The reference converges at the wall instead of sinking 30 cm into it.
+        assert abs(ref.position[1] - wall_y) < 0.02
+        outcomes = []
+        positions = []
+        for _ in range(5):
+            x, y, z = ref.position
+            target = Pose((x, y + 0.02, z), ref.quaternion_xyzw)
+            batch = sim.send_batch((ArmCommand("left_arm", target, 1),))
+            result = batch.results[0]
+            outcomes.append(result.outcome)
+            sent = result.send_result
+            if sent is not None and sent.accepted_target is not None:
+                ref = sent.accepted_target
+            sim.advance(20_000_000)
+            positions.append(sim.observe()["left_arm"].pose.position[1])
+        # Reverse input produces immediate reverse motion.
+        assert outcomes[0] == "accepted"
+        assert positions[-1] - wall_y > 0.01
+

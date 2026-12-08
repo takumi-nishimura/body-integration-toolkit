@@ -975,6 +975,11 @@ class XArmHardwareBackend:
                     abort_reason="batch_aborted_after_rejected_write",
                     evidence=evidence,
                 )
+            executed_target = command.target
+            if preparation is not None and preparation.executed_targets is not None:
+                executed_target = preparation.executed_targets.get(
+                    command.target_id, command.target
+                )
             results.append(
                 ArmCommandResult(
                     command.target_id,
@@ -982,7 +987,7 @@ class XArmHardwareBackend:
                     "accepted",
                     "",
                     SendResult(
-                        command.target,
+                        executed_target,
                         self._write_command_space(config),
                         values,
                         evidence=evidence,

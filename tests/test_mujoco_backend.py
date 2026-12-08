@@ -187,6 +187,12 @@ def test_reachable_endpoint_below_floor_executes_largest_certifiable_prefix():
     scaling = prediction["motion_scaling"]
     assert scaling["original_reason"] == "path_clearance_violation"
     assert 0.0 < scaling["fraction"] < 1.0
+    # The accepted echo is the executed scaled pose, not the unreachable
+    # command: integrator-style controllers close their reference on it.
+    echo = result.accepted_target
+    assert echo is not None
+    assert abs(echo.position[2] - (z - 0.12 * scaling["fraction"])) < 0.02
+    assert echo.position[2] > z - 0.12
     pair = scaling["original_evidence"]["collision_pair"]
     assert pair["kind"] == "arm_environment"
     assert pair["arm1"] == "solo"
