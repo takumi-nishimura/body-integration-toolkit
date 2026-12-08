@@ -1,0 +1,3882 @@
+{
+  "command_totals": {
+    "commands": 7,
+    "rejected": 0,
+    "unknown": 0
+  },
+  "control_sequence": [
+    {
+      "backend_lifecycle_state": "RUNNING",
+      "control_fault": null,
+      "decision_ns": 0,
+      "episode_id": "pre_split_fixed",
+      "events": [],
+      "hands": {
+        "left_arm": {
+          "command_result": {
+            "actuator_space": "mock_opening_fraction",
+            "actuator_values": [
+              1.0
+            ],
+            "attempt_tick": 0,
+            "attempted": true,
+            "command_space": "opening_fraction",
+            "decision_ns": 0,
+            "exception": null,
+            "outcome": "accepted",
+            "reason": "",
+            "sent_time_ns": 0,
+            "sent_values": [
+              1.0
+            ],
+            "target_id": "left_arm",
+            "time_ns": 0
+          },
+          "model": "ufactory_xarm_gripper",
+          "observed_after": {
+            "available_time_ns": 20000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "driver_positions_rad": [
+              0.0,
+              0.0
+            ],
+            "jaw_opening_m": 0.088924,
+            "observed_time_ns": 20000000,
+            "opening_fraction": 1.0,
+            "origin": "simulated_measurement",
+            "pad_center_distance_m": 0.092924
+          },
+          "observed_before": {
+            "available_time_ns": 0,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "driver_positions_rad": [
+              0.0,
+              0.0
+            ],
+            "jaw_opening_m": 0.088924,
+            "observed_time_ns": 0,
+            "opening_fraction": 1.0,
+            "origin": "simulated_measurement",
+            "pad_center_distance_m": 0.092924
+          },
+          "requested": {
+            "convention": "1_open_0_closed",
+            "input_present": false,
+            "intent": "hold",
+            "keys": null,
+            "opening_fraction": 1.0,
+            "rate_fraction_per_s": null,
+            "source": null,
+            "unit": "fraction_of_xarm_gripper_driver_travel"
+          },
+          "target_id": "left_arm",
+          "units": {
+            "actuator": "xarm_gripper_ctrl_count",
+            "driver_position": "rad",
+            "jaw_opening": "m",
+            "opening_fraction": "fraction_of_xarm_gripper_driver_travel",
+            "pad_center_distance": "m"
+          }
+        },
+        "right_arm": {
+          "command_result": {
+            "actuator_space": "mock_opening_fraction",
+            "actuator_values": [
+              1.0
+            ],
+            "attempt_tick": 0,
+            "attempted": true,
+            "command_space": "opening_fraction",
+            "decision_ns": 0,
+            "exception": null,
+            "outcome": "accepted",
+            "reason": "",
+            "sent_time_ns": 0,
+            "sent_values": [
+              1.0
+            ],
+            "target_id": "right_arm",
+            "time_ns": 0
+          },
+          "model": "ufactory_xarm_gripper",
+          "observed_after": {
+            "available_time_ns": 20000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "driver_positions_rad": [
+              0.0,
+              0.0
+            ],
+            "jaw_opening_m": 0.088924,
+            "observed_time_ns": 20000000,
+            "opening_fraction": 1.0,
+            "origin": "simulated_measurement",
+            "pad_center_distance_m": 0.092924
+          },
+          "observed_before": {
+            "available_time_ns": 0,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "driver_positions_rad": [
+              0.0,
+              0.0
+            ],
+            "jaw_opening_m": 0.088924,
+            "observed_time_ns": 0,
+            "opening_fraction": 1.0,
+            "origin": "simulated_measurement",
+            "pad_center_distance_m": 0.092924
+          },
+          "requested": {
+            "convention": "1_open_0_closed",
+            "input_present": false,
+            "intent": "hold",
+            "keys": null,
+            "opening_fraction": 1.0,
+            "rate_fraction_per_s": null,
+            "source": null,
+            "unit": "fraction_of_xarm_gripper_driver_travel"
+          },
+          "target_id": "right_arm",
+          "units": {
+            "actuator": "xarm_gripper_ctrl_count",
+            "driver_position": "rad",
+            "jaw_opening": "m",
+            "opening_fraction": "fraction_of_xarm_gripper_driver_travel",
+            "pad_center_distance": "m"
+          }
+        }
+      },
+      "raw_inputs": {
+        "left_arm": {
+          "A": {
+            "available_time_ns": 0,
+            "operator_id": "A",
+            "pose": {
+              "position": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "quaternion_xyzw": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            },
+            "sequence": 0,
+            "session_time_ns": 0,
+            "source_epoch": 0
+          }
+        },
+        "right_arm": {
+          "A": {
+            "available_time_ns": 0,
+            "operator_id": "A",
+            "pose": {
+              "position": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "quaternion_xyzw": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            },
+            "sequence": 0,
+            "session_time_ns": 0,
+            "source_epoch": 0
+          }
+        }
+      },
+      "samples": {
+        "left_arm": {
+          "A": {
+            "available_time_ns": 0,
+            "operator_id": "A",
+            "pose": {
+              "position": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "quaternion_xyzw": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            },
+            "sequence": 0,
+            "session_time_ns": 0,
+            "source_epoch": 0
+          }
+        },
+        "right_arm": {
+          "A": {
+            "available_time_ns": 0,
+            "operator_id": "A",
+            "pose": {
+              "position": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "quaternion_xyzw": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            },
+            "sequence": 0,
+            "session_time_ns": 0,
+            "source_epoch": 0
+          }
+        }
+      },
+      "targets": {
+        "left_arm": {
+          "after": {
+            "available_time_ns": 20000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "joint_positions": [],
+            "observed_time_ns": 20000000,
+            "origin": "simulated_measurement",
+            "pose": {
+              "position": [
+                0.0,
+                0.3480000000000001,
+                1.243
+              ],
+              "quaternion_xyzw": [
+                -0.7071067811865476,
+                0.0,
+                0.0,
+                0.7071067811865476
+              ]
+            },
+            "reason": "",
+            "validity": "valid"
+          },
+          "after_time_ns": 20000000,
+          "available_time_ns": 0,
+          "clock_id": "synthetic_session",
+          "command": {
+            "accepted_target": {
+              "position": [
+                0.0,
+                0.3480000000000001,
+                1.243
+              ],
+              "quaternion_xyzw": [
+                -0.7071067811865476,
+                0.0,
+                0.0,
+                0.7071067811865476
+              ]
+            },
+            "attempt_tick": 0,
+            "command_id": 1,
+            "command_space": "tcp_pose_xyzw",
+            "outcome": "accepted",
+            "reason": "",
+            "sent_time_ns": 0,
+            "sent_values": [
+              0.0,
+              0.3480000000000001,
+              1.243,
+              -0.7071067811865476,
+              0.0,
+              0.0,
+              0.7071067811865476
+            ],
+            "target_id": "left_arm"
+          },
+          "command_result": {
+            "accepted_target": {
+              "position": [
+                0.0,
+                0.3480000000000001,
+                1.243
+              ],
+              "quaternion_xyzw": [
+                -0.7071067811865476,
+                0.0,
+                0.0,
+                0.7071067811865476
+              ]
+            },
+            "attempt_tick": 0,
+            "attempted": true,
+            "command_id": 1,
+            "command_space": "tcp_pose_xyzw",
+            "decision_ns": 0,
+            "exception": null,
+            "outcome": "accepted",
+            "reason": "",
+            "sent_time_ns": 0,
+            "sent_values": [
+              0.0,
+              0.3480000000000001,
+              1.243,
+              -0.7071067811865476,
+              0.0,
+              0.0,
+              0.7071067811865476
+            ],
+            "target_id": "left_arm",
+            "time_ns": 0
+          },
+          "decision": {
+            "command_id": 1,
+            "decision_ns": 0,
+            "delta_position_m": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "delta_rotvec_rad": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "inputs": {
+              "A": {
+                "delta_position_m": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "delta_rotvec_rad": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "end": {
+                  "age_ns": 0,
+                  "method": "exact",
+                  "pose": {
+                    "position": [
+                      0.0,
+                      0.0,
+                      0.0
+                    ],
+                    "quaternion_xyzw": [
+                      0.0,
+                      0.0,
+                      0.0,
+                      1.0
+                    ]
+                  },
+                  "reason": "",
+                  "sources": [
+                    {
+                      "available_time_ns": 0,
+                      "operator_id": "A",
+                      "pose": {
+                        "position": [
+                          0.0,
+                          0.0,
+                          0.0
+                        ],
+                        "quaternion_xyzw": [
+                          0.0,
+                          0.0,
+                          0.0,
+                          1.0
+                        ]
+                      },
+                      "sequence": 0,
+                      "session_time_ns": 0,
+                      "source_epoch": 0
+                    }
+                  ],
+                  "time_ns": 0
+                },
+                "reason": "baseline",
+                "start": null
+              }
+            },
+            "interval_start_ns": 0,
+            "limited_target": {
+              "position": [
+                0.0,
+                0.3480000000000001,
+                1.243
+              ],
+              "quaternion_xyzw": [
+                -0.7071067811865476,
+                0.0,
+                0.0,
+                0.7071067811865476
+              ]
+            },
+            "mode": "previous_target",
+            "pending_command_id": null,
+            "raw_target": {
+              "position": [
+                0.0,
+                0.3480000000000001,
+                1.243
+              ],
+              "quaternion_xyzw": [
+                -0.7071067811865476,
+                0.0,
+                0.0,
+                0.7071067811865476
+              ]
+            },
+            "reason": "baseline",
+            "reference": {
+              "position": [
+                0.0,
+                0.3480000000000001,
+                1.243
+              ],
+              "quaternion_xyzw": [
+                -0.7071067811865476,
+                0.0,
+                0.0,
+                0.7071067811865476
+              ]
+            },
+            "status": "CANDIDATE",
+            "time_ns": 0,
+            "weights": {
+              "A": 1.0
+            }
+          },
+          "lifecycle": {
+            "controller_hold_before": "",
+            "hold_reason": "",
+            "rearm": "not_requested",
+            "rearm_requested": false,
+            "state_after": "RUNNING",
+            "state_before": "RUNNING"
+          },
+          "observed": {
+            "available_time_ns": 0,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "joint_positions": [],
+            "observed_time_ns": 0,
+            "origin": "simulated_measurement",
+            "pose": {
+              "position": [
+                0.0,
+                0.3480000000000001,
+                1.243
+              ],
+              "quaternion_xyzw": [
+                -0.7071067811865476,
+                0.0,
+                0.0,
+                0.7071067811865476
+              ]
+            },
+            "reason": "",
+            "validity": "valid"
+          },
+          "observed_time_ns": 0,
+          "tracking": {
+            "after_measurement_status": "ok",
+            "after_orientation_error_rad": 8.532843177179282e-17,
+            "after_position_error_m": 0.0,
+            "age_ns": 0,
+            "available_time_ns": 0,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "fresh": true,
+            "max_orientation_error_rad": 100.0,
+            "max_position_error_m": 0.005,
+            "observed_time_ns": 0,
+            "orientation_error_rad": null,
+            "position_error_m": null,
+            "reason": "",
+            "reference_command_id": null,
+            "status": "ok"
+          }
+        },
+        "right_arm": {
+          "after": {
+            "available_time_ns": 20000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "joint_positions": [],
+            "observed_time_ns": 20000000,
+            "origin": "simulated_measurement",
+            "pose": {
+              "position": [
+                0.0,
+                -0.3480000000000001,
+                1.243
+              ],
+              "quaternion_xyzw": [
+                0.7071067811865476,
+                0.0,
+                0.0,
+                0.7071067811865476
+              ]
+            },
+            "reason": "",
+            "validity": "valid"
+          },
+          "after_time_ns": 20000000,
+          "available_time_ns": 0,
+          "clock_id": "synthetic_session",
+          "command": {
+            "accepted_target": {
+              "position": [
+                0.0,
+                -0.3480000000000001,
+                1.243
+              ],
+              "quaternion_xyzw": [
+                0.7071067811865476,
+                0.0,
+                0.0,
+                0.7071067811865476
+              ]
+            },
+            "attempt_tick": 0,
+            "command_id": 1,
+            "command_space": "tcp_pose_xyzw",
+            "outcome": "accepted",
+            "reason": "",
+            "sent_time_ns": 0,
+            "sent_values": [
+              0.0,
+              -0.3480000000000001,
+              1.243,
+              0.7071067811865476,
+              0.0,
+              0.0,
+              0.7071067811865476
+            ],
+            "target_id": "right_arm"
+          },
+          "command_result": {
+            "accepted_target": {
+              "position": [
+                0.0,
+                -0.3480000000000001,
+                1.243
+              ],
+              "quaternion_xyzw": [
+                0.7071067811865476,
+                0.0,
+                0.0,
+                0.7071067811865476
+              ]
+            },
+            "attempt_tick": 0,
+            "attempted": true,
+            "command_id": 1,
+            "command_space": "tcp_pose_xyzw",
+            "decision_ns": 0,
+            "exception": null,
+            "outcome": "accepted",
+            "reason": "",
+            "sent_time_ns": 0,
+            "sent_values": [
+              0.0,
+              -0.3480000000000001,
+              1.243,
+              0.7071067811865476,
+              0.0,
+              0.0,
+              0.7071067811865476
+            ],
+            "target_id": "right_arm",
+            "time_ns": 0
+          },
+          "decision": {
+            "command_id": 1,
+            "decision_ns": 0,
+            "delta_position_m": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "delta_rotvec_rad": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "inputs": {
+              "A": {
+                "delta_position_m": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "delta_rotvec_rad": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "end": {
+                  "age_ns": 0,
+                  "method": "exact",
+                  "pose": {
+                    "position": [
+                      0.0,
+                      0.0,
+                      0.0
+                    ],
+                    "quaternion_xyzw": [
+                      0.0,
+                      0.0,
+                      0.0,
+                      1.0
+                    ]
+                  },
+                  "reason": "",
+                  "sources": [
+                    {
+                      "available_time_ns": 0,
+                      "operator_id": "A",
+                      "pose": {
+                        "position": [
+                          0.0,
+                          0.0,
+                          0.0
+                        ],
+                        "quaternion_xyzw": [
+                          0.0,
+                          0.0,
+                          0.0,
+                          1.0
+                        ]
+                      },
+                      "sequence": 0,
+                      "session_time_ns": 0,
+                      "source_epoch": 0
+                    }
+                  ],
+                  "time_ns": 0
+                },
+                "reason": "baseline",
+                "start": null
+              }
+            },
+            "interval_start_ns": 0,
+            "limited_target": {
+              "position": [
+                0.0,
+                -0.3480000000000001,
+                1.243
+              ],
+              "quaternion_xyzw": [
+                0.7071067811865476,
+                0.0,
+                0.0,
+                0.7071067811865476
+              ]
+            },
+            "mode": "previous_target",
+            "pending_command_id": null,
+            "raw_target": {
+              "position": [
+                0.0,
+                -0.3480000000000001,
+                1.243
+              ],
+              "quaternion_xyzw": [
+                0.7071067811865476,
+                0.0,
+                0.0,
+                0.7071067811865476
+              ]
+            },
+            "reason": "baseline",
+            "reference": {
+              "position": [
+                0.0,
+                -0.3480000000000001,
+                1.243
+              ],
+              "quaternion_xyzw": [
+                0.7071067811865476,
+                0.0,
+                0.0,
+                0.7071067811865476
+              ]
+            },
+            "status": "CANDIDATE",
+            "time_ns": 0,
+            "weights": {
+              "A": 1.0
+            }
+          },
+          "lifecycle": {
+            "controller_hold_before": "",
+            "hold_reason": "",
+            "rearm": "not_requested",
+            "rearm_requested": false,
+            "state_after": "RUNNING",
+            "state_before": "RUNNING"
+          },
+          "observed": {
+            "available_time_ns": 0,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "joint_positions": [],
+            "observed_time_ns": 0,
+            "origin": "simulated_measurement",
+            "pose": {
+              "position": [
+                0.0,
+                -0.3480000000000001,
+                1.243
+              ],
+              "quaternion_xyzw": [
+                0.7071067811865476,
+                0.0,
+                0.0,
+                0.7071067811865476
+              ]
+            },
+            "reason": "",
+            "validity": "valid"
+          },
+          "observed_time_ns": 0,
+          "tracking": {
+            "after_measurement_status": "ok",
+            "after_orientation_error_rad": 8.532843177179282e-17,
+            "after_position_error_m": 0.0,
+            "age_ns": 0,
+            "available_time_ns": 0,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "fresh": true,
+            "max_orientation_error_rad": 100.0,
+            "max_position_error_m": 0.005,
+            "observed_time_ns": 0,
+            "orientation_error_rad": null,
+            "position_error_m": null,
+            "reason": "",
+            "reference_command_id": null,
+            "status": "ok"
+          }
+        }
+      },
+      "tick": 0,
+      "time_ns": 0,
+      "type": "tick",
+      "weights": {
+        "left_arm": {
+          "A": 1.0
+        },
+        "right_arm": {
+          "A": 1.0
+        }
+      }
+    },
+    {
+      "backend_lifecycle_state": "RUNNING",
+      "control_fault": null,
+      "decision_ns": 20000000,
+      "episode_id": "pre_split_fixed",
+      "events": [],
+      "hands": {
+        "left_arm": {
+          "command_result": {
+            "actuator_space": "mock_opening_fraction",
+            "actuator_values": [
+              1.0
+            ],
+            "attempt_tick": 1,
+            "attempted": true,
+            "command_space": "opening_fraction",
+            "decision_ns": 20000000,
+            "exception": null,
+            "outcome": "accepted",
+            "reason": "",
+            "sent_time_ns": 20000000,
+            "sent_values": [
+              1.0
+            ],
+            "target_id": "left_arm",
+            "time_ns": 20000000
+          },
+          "model": "ufactory_xarm_gripper",
+          "observed_after": {
+            "available_time_ns": 40000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "driver_positions_rad": [
+              0.0,
+              0.0
+            ],
+            "jaw_opening_m": 0.088924,
+            "observed_time_ns": 40000000,
+            "opening_fraction": 1.0,
+            "origin": "simulated_measurement",
+            "pad_center_distance_m": 0.092924
+          },
+          "observed_before": {
+            "available_time_ns": 20000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "driver_positions_rad": [
+              0.0,
+              0.0
+            ],
+            "jaw_opening_m": 0.088924,
+            "observed_time_ns": 20000000,
+            "opening_fraction": 1.0,
+            "origin": "simulated_measurement",
+            "pad_center_distance_m": 0.092924
+          },
+          "requested": {
+            "convention": "1_open_0_closed",
+            "input_present": false,
+            "intent": "hold",
+            "keys": null,
+            "opening_fraction": 1.0,
+            "rate_fraction_per_s": null,
+            "source": null,
+            "unit": "fraction_of_xarm_gripper_driver_travel"
+          },
+          "target_id": "left_arm",
+          "units": {
+            "actuator": "xarm_gripper_ctrl_count",
+            "driver_position": "rad",
+            "jaw_opening": "m",
+            "opening_fraction": "fraction_of_xarm_gripper_driver_travel",
+            "pad_center_distance": "m"
+          }
+        },
+        "right_arm": {
+          "command_result": {
+            "actuator_space": "mock_opening_fraction",
+            "actuator_values": [
+              1.0
+            ],
+            "attempt_tick": 1,
+            "attempted": true,
+            "command_space": "opening_fraction",
+            "decision_ns": 20000000,
+            "exception": null,
+            "outcome": "accepted",
+            "reason": "",
+            "sent_time_ns": 20000000,
+            "sent_values": [
+              1.0
+            ],
+            "target_id": "right_arm",
+            "time_ns": 20000000
+          },
+          "model": "ufactory_xarm_gripper",
+          "observed_after": {
+            "available_time_ns": 40000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "driver_positions_rad": [
+              0.0,
+              0.0
+            ],
+            "jaw_opening_m": 0.088924,
+            "observed_time_ns": 40000000,
+            "opening_fraction": 1.0,
+            "origin": "simulated_measurement",
+            "pad_center_distance_m": 0.092924
+          },
+          "observed_before": {
+            "available_time_ns": 20000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "driver_positions_rad": [
+              0.0,
+              0.0
+            ],
+            "jaw_opening_m": 0.088924,
+            "observed_time_ns": 20000000,
+            "opening_fraction": 1.0,
+            "origin": "simulated_measurement",
+            "pad_center_distance_m": 0.092924
+          },
+          "requested": {
+            "convention": "1_open_0_closed",
+            "input_present": false,
+            "intent": "hold",
+            "keys": null,
+            "opening_fraction": 1.0,
+            "rate_fraction_per_s": null,
+            "source": null,
+            "unit": "fraction_of_xarm_gripper_driver_travel"
+          },
+          "target_id": "right_arm",
+          "units": {
+            "actuator": "xarm_gripper_ctrl_count",
+            "driver_position": "rad",
+            "jaw_opening": "m",
+            "opening_fraction": "fraction_of_xarm_gripper_driver_travel",
+            "pad_center_distance": "m"
+          }
+        }
+      },
+      "raw_inputs": {
+        "left_arm": {
+          "A": {
+            "available_time_ns": 20000000,
+            "operator_id": "A",
+            "pose": {
+              "position": [
+                0.04464596955111517,
+                0.0,
+                0.0121761735139405
+              ],
+              "quaternion_xyzw": [
+                0.0,
+                0.04057610257068028,
+                0.0,
+                0.999176450833472
+              ]
+            },
+            "sequence": 1,
+            "session_time_ns": 20000000,
+            "source_epoch": 0
+          }
+        },
+        "right_arm": {
+          "A": {
+            "available_time_ns": 20000000,
+            "operator_id": "A",
+            "pose": {
+              "position": [
+                0.04464596955111517,
+                0.0,
+                0.0121761735139405
+              ],
+              "quaternion_xyzw": [
+                0.0,
+                0.04057610257068028,
+                0.0,
+                0.999176450833472
+              ]
+            },
+            "sequence": 1,
+            "session_time_ns": 20000000,
+            "source_epoch": 0
+          }
+        }
+      },
+      "samples": {
+        "left_arm": {
+          "A": {
+            "available_time_ns": 20000000,
+            "operator_id": "A",
+            "pose": {
+              "position": [
+                0.04464596955111517,
+                0.0,
+                0.0121761735139405
+              ],
+              "quaternion_xyzw": [
+                0.0,
+                0.04057610257068028,
+                0.0,
+                0.999176450833472
+              ]
+            },
+            "sequence": 1,
+            "session_time_ns": 20000000,
+            "source_epoch": 0
+          }
+        },
+        "right_arm": {
+          "A": {
+            "available_time_ns": 20000000,
+            "operator_id": "A",
+            "pose": {
+              "position": [
+                0.04464596955111517,
+                0.0,
+                0.0121761735139405
+              ],
+              "quaternion_xyzw": [
+                0.0,
+                0.04057610257068028,
+                0.0,
+                0.999176450833472
+              ]
+            },
+            "sequence": 1,
+            "session_time_ns": 20000000,
+            "source_epoch": 0
+          }
+        }
+      },
+      "targets": {
+        "left_arm": {
+          "after": {
+            "available_time_ns": 40000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "joint_positions": [],
+            "observed_time_ns": 40000000,
+            "origin": "simulated_measurement",
+            "pose": {
+              "position": [
+                0.0,
+                0.3480000000000001,
+                1.243
+              ],
+              "quaternion_xyzw": [
+                -0.7071067811865476,
+                0.0,
+                0.0,
+                0.7071067811865476
+              ]
+            },
+            "reason": "",
+            "validity": "valid"
+          },
+          "after_time_ns": 40000000,
+          "available_time_ns": 20000000,
+          "clock_id": "synthetic_session",
+          "command": {
+            "accepted_target": {
+              "position": [
+                0.007718110569901858,
+                0.3480000000000001,
+                1.245104939246337
+              ],
+              "quaternion_xyzw": [
+                -0.706524443986255,
+                0.02869163728184893,
+                0.02869163728184893,
+                0.706524443986255
+              ]
+            },
+            "attempt_tick": 1,
+            "command_id": 2,
+            "command_space": "tcp_pose_xyzw",
+            "outcome": "accepted",
+            "reason": "",
+            "sent_time_ns": 20000000,
+            "sent_values": [
+              0.007718110569901858,
+              0.3480000000000001,
+              1.245104939246337,
+              -0.706524443986255,
+              0.02869163728184893,
+              0.02869163728184893,
+              0.706524443986255
+            ],
+            "target_id": "left_arm"
+          },
+          "command_result": {
+            "accepted_target": {
+              "position": [
+                0.007718110569901858,
+                0.3480000000000001,
+                1.245104939246337
+              ],
+              "quaternion_xyzw": [
+                -0.706524443986255,
+                0.02869163728184893,
+                0.02869163728184893,
+                0.706524443986255
+              ]
+            },
+            "attempt_tick": 1,
+            "attempted": true,
+            "command_id": 2,
+            "command_space": "tcp_pose_xyzw",
+            "decision_ns": 20000000,
+            "exception": null,
+            "outcome": "accepted",
+            "reason": "",
+            "sent_time_ns": 20000000,
+            "sent_values": [
+              0.007718110569901858,
+              0.3480000000000001,
+              1.245104939246337,
+              -0.706524443986255,
+              0.02869163728184893,
+              0.02869163728184893,
+              0.706524443986255
+            ],
+            "target_id": "left_arm",
+            "time_ns": 20000000
+          },
+          "decision": {
+            "command_id": 2,
+            "decision_ns": 20000000,
+            "delta_position_m": [
+              0.04464596955111517,
+              0.0,
+              0.0121761735139405
+            ],
+            "delta_rotvec_rad": [
+              0.0,
+              0.08117449009293667,
+              0.0
+            ],
+            "inputs": {
+              "A": {
+                "delta_position_m": [
+                  0.04464596955111517,
+                  0.0,
+                  0.0121761735139405
+                ],
+                "delta_rotvec_rad": [
+                  0.0,
+                  0.08117449009293667,
+                  0.0
+                ],
+                "end": {
+                  "age_ns": 0,
+                  "method": "exact",
+                  "pose": {
+                    "position": [
+                      0.04464596955111517,
+                      0.0,
+                      0.0121761735139405
+                    ],
+                    "quaternion_xyzw": [
+                      0.0,
+                      0.04057610257068028,
+                      0.0,
+                      0.999176450833472
+                    ]
+                  },
+                  "reason": "",
+                  "sources": [
+                    {
+                      "available_time_ns": 20000000,
+                      "operator_id": "A",
+                      "pose": {
+                        "position": [
+                          0.04464596955111517,
+                          0.0,
+                          0.0121761735139405
+                        ],
+                        "quaternion_xyzw": [
+                          0.0,
+                          0.04057610257068028,
+                          0.0,
+                          0.999176450833472
+                        ]
+                      },
+                      "sequence": 1,
+                      "session_time_ns": 20000000,
+                      "source_epoch": 0
+                    }
+                  ],
+                  "time_ns": 20000000
+                },
+                "reason": "increment",
+                "start": {
+                  "age_ns": 0,
+                  "method": "exact",
+                  "pose": {
+                    "position": [
+                      0.0,
+                      0.0,
+                      0.0
+                    ],
+                    "quaternion_xyzw": [
+                      0.0,
+                      0.0,
+                      0.0,
+                      1.0
+                    ]
+                  },
+                  "reason": "",
+                  "sources": [
+                    {
+                      "available_time_ns": 0,
+                      "operator_id": "A",
+                      "pose": {
+                        "position": [
+                          0.0,
+                          0.0,
+                          0.0
+                        ],
+                        "quaternion_xyzw": [
+                          0.0,
+                          0.0,
+                          0.0,
+                          1.0
+                        ]
+                      },
+                      "sequence": 0,
+                      "session_time_ns": 0,
+                      "source_epoch": 0
+                    }
+                  ],
+                  "time_ns": 0
+                }
+              }
+            },
+            "interval_start_ns": 0,
+            "limited_target": {
+              "position": [
+                0.007718110569901858,
+                0.3480000000000001,
+                1.245104939246337
+              ],
+              "quaternion_xyzw": [
+                -0.706524443986255,
+                0.02869163728184893,
+                0.02869163728184893,
+                0.706524443986255
+              ]
+            },
+            "mode": "previous_target",
+            "pending_command_id": null,
+            "raw_target": {
+              "position": [
+                0.04464596955111517,
+                0.3480000000000001,
+                1.2551761735139406
+              ],
+              "quaternion_xyzw": [
+                -0.706524443986255,
+                0.02869163728184893,
+                0.02869163728184893,
+                0.706524443986255
+              ]
+            },
+            "reason": "increment",
+            "reference": {
+              "position": [
+                0.0,
+                0.3480000000000001,
+                1.243
+              ],
+              "quaternion_xyzw": [
+                -0.7071067811865476,
+                0.0,
+                0.0,
+                0.7071067811865476
+              ]
+            },
+            "status": "CANDIDATE",
+            "time_ns": 20000000,
+            "weights": {
+              "A": 1.0
+            }
+          },
+          "lifecycle": {
+            "controller_hold_before": "",
+            "hold_reason": "tracking_position_error",
+            "rearm": "not_requested",
+            "rearm_requested": false,
+            "state_after": "HOLD",
+            "state_before": "RUNNING"
+          },
+          "observed": {
+            "available_time_ns": 20000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "joint_positions": [],
+            "observed_time_ns": 20000000,
+            "origin": "simulated_measurement",
+            "pose": {
+              "position": [
+                0.0,
+                0.3480000000000001,
+                1.243
+              ],
+              "quaternion_xyzw": [
+                -0.7071067811865476,
+                0.0,
+                0.0,
+                0.7071067811865476
+              ]
+            },
+            "reason": "",
+            "validity": "valid"
+          },
+          "observed_time_ns": 20000000,
+          "tracking": {
+            "after_measurement_status": "ok",
+            "after_orientation_error_rad": 0.08117449009293667,
+            "after_position_error_m": 0.007999999999999985,
+            "age_ns": 0,
+            "available_time_ns": 20000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "fresh": true,
+            "max_orientation_error_rad": 100.0,
+            "max_position_error_m": 0.005,
+            "observed_time_ns": 20000000,
+            "orientation_error_rad": 8.532843177179282e-17,
+            "position_error_m": 0.0,
+            "reason": "",
+            "reference_command_id": 1,
+            "status": "ok"
+          }
+        },
+        "right_arm": {
+          "after": {
+            "available_time_ns": 40000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "joint_positions": [],
+            "observed_time_ns": 40000000,
+            "origin": "simulated_measurement",
+            "pose": {
+              "position": [
+                0.003036839874204235,
+                -0.3480000000000001,
+                1.2438282290566014
+              ],
+              "quaternion_xyzw": [
+                0.7070166143738962,
+                0.011291899719415733,
+                -0.011291899719415733,
+                0.7070166143738962
+              ]
+            },
+            "reason": "",
+            "validity": "valid"
+          },
+          "after_time_ns": 40000000,
+          "available_time_ns": 20000000,
+          "clock_id": "synthetic_session",
+          "command": {
+            "accepted_target": {
+              "position": [
+                0.007718110569901858,
+                -0.3480000000000001,
+                1.245104939246337
+              ],
+              "quaternion_xyzw": [
+                0.706524443986255,
+                0.02869163728184893,
+                -0.02869163728184893,
+                0.706524443986255
+              ]
+            },
+            "attempt_tick": 1,
+            "command_id": 2,
+            "command_space": "tcp_pose_xyzw",
+            "outcome": "accepted",
+            "reason": "",
+            "sent_time_ns": 20000000,
+            "sent_values": [
+              0.007718110569901858,
+              -0.3480000000000001,
+              1.245104939246337,
+              0.706524443986255,
+              0.02869163728184893,
+              -0.02869163728184893,
+              0.706524443986255
+            ],
+            "target_id": "right_arm"
+          },
+          "command_result": {
+            "accepted_target": {
+              "position": [
+                0.007718110569901858,
+                -0.3480000000000001,
+                1.245104939246337
+              ],
+              "quaternion_xyzw": [
+                0.706524443986255,
+                0.02869163728184893,
+                -0.02869163728184893,
+                0.706524443986255
+              ]
+            },
+            "attempt_tick": 1,
+            "attempted": true,
+            "command_id": 2,
+            "command_space": "tcp_pose_xyzw",
+            "decision_ns": 20000000,
+            "exception": null,
+            "outcome": "accepted",
+            "reason": "",
+            "sent_time_ns": 20000000,
+            "sent_values": [
+              0.007718110569901858,
+              -0.3480000000000001,
+              1.245104939246337,
+              0.706524443986255,
+              0.02869163728184893,
+              -0.02869163728184893,
+              0.706524443986255
+            ],
+            "target_id": "right_arm",
+            "time_ns": 20000000
+          },
+          "decision": {
+            "command_id": 2,
+            "decision_ns": 20000000,
+            "delta_position_m": [
+              0.04464596955111517,
+              0.0,
+              0.0121761735139405
+            ],
+            "delta_rotvec_rad": [
+              0.0,
+              0.08117449009293667,
+              0.0
+            ],
+            "inputs": {
+              "A": {
+                "delta_position_m": [
+                  0.04464596955111517,
+                  0.0,
+                  0.0121761735139405
+                ],
+                "delta_rotvec_rad": [
+                  0.0,
+                  0.08117449009293667,
+                  0.0
+                ],
+                "end": {
+                  "age_ns": 0,
+                  "method": "exact",
+                  "pose": {
+                    "position": [
+                      0.04464596955111517,
+                      0.0,
+                      0.0121761735139405
+                    ],
+                    "quaternion_xyzw": [
+                      0.0,
+                      0.04057610257068028,
+                      0.0,
+                      0.999176450833472
+                    ]
+                  },
+                  "reason": "",
+                  "sources": [
+                    {
+                      "available_time_ns": 20000000,
+                      "operator_id": "A",
+                      "pose": {
+                        "position": [
+                          0.04464596955111517,
+                          0.0,
+                          0.0121761735139405
+                        ],
+                        "quaternion_xyzw": [
+                          0.0,
+                          0.04057610257068028,
+                          0.0,
+                          0.999176450833472
+                        ]
+                      },
+                      "sequence": 1,
+                      "session_time_ns": 20000000,
+                      "source_epoch": 0
+                    }
+                  ],
+                  "time_ns": 20000000
+                },
+                "reason": "increment",
+                "start": {
+                  "age_ns": 0,
+                  "method": "exact",
+                  "pose": {
+                    "position": [
+                      0.0,
+                      0.0,
+                      0.0
+                    ],
+                    "quaternion_xyzw": [
+                      0.0,
+                      0.0,
+                      0.0,
+                      1.0
+                    ]
+                  },
+                  "reason": "",
+                  "sources": [
+                    {
+                      "available_time_ns": 0,
+                      "operator_id": "A",
+                      "pose": {
+                        "position": [
+                          0.0,
+                          0.0,
+                          0.0
+                        ],
+                        "quaternion_xyzw": [
+                          0.0,
+                          0.0,
+                          0.0,
+                          1.0
+                        ]
+                      },
+                      "sequence": 0,
+                      "session_time_ns": 0,
+                      "source_epoch": 0
+                    }
+                  ],
+                  "time_ns": 0
+                }
+              }
+            },
+            "interval_start_ns": 0,
+            "limited_target": {
+              "position": [
+                0.007718110569901858,
+                -0.3480000000000001,
+                1.245104939246337
+              ],
+              "quaternion_xyzw": [
+                0.706524443986255,
+                0.02869163728184893,
+                -0.02869163728184893,
+                0.706524443986255
+              ]
+            },
+            "mode": "previous_target",
+            "pending_command_id": null,
+            "raw_target": {
+              "position": [
+                0.04464596955111517,
+                -0.3480000000000001,
+                1.2551761735139406
+              ],
+              "quaternion_xyzw": [
+                0.706524443986255,
+                0.02869163728184893,
+                -0.02869163728184893,
+                0.706524443986255
+              ]
+            },
+            "reason": "increment",
+            "reference": {
+              "position": [
+                0.0,
+                -0.3480000000000001,
+                1.243
+              ],
+              "quaternion_xyzw": [
+                0.7071067811865476,
+                0.0,
+                0.0,
+                0.7071067811865476
+              ]
+            },
+            "status": "CANDIDATE",
+            "time_ns": 20000000,
+            "weights": {
+              "A": 1.0
+            }
+          },
+          "lifecycle": {
+            "controller_hold_before": "",
+            "hold_reason": "",
+            "rearm": "not_requested",
+            "rearm_requested": false,
+            "state_after": "RUNNING",
+            "state_before": "RUNNING"
+          },
+          "observed": {
+            "available_time_ns": 20000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "joint_positions": [],
+            "observed_time_ns": 20000000,
+            "origin": "simulated_measurement",
+            "pose": {
+              "position": [
+                0.0,
+                -0.3480000000000001,
+                1.243
+              ],
+              "quaternion_xyzw": [
+                0.7071067811865476,
+                0.0,
+                0.0,
+                0.7071067811865476
+              ]
+            },
+            "reason": "",
+            "validity": "valid"
+          },
+          "observed_time_ns": 20000000,
+          "tracking": {
+            "after_measurement_status": "ok",
+            "after_orientation_error_rad": 0.04923481702790551,
+            "after_position_error_m": 0.004852245277701016,
+            "age_ns": 0,
+            "available_time_ns": 20000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "fresh": true,
+            "max_orientation_error_rad": 100.0,
+            "max_position_error_m": 0.005,
+            "observed_time_ns": 20000000,
+            "orientation_error_rad": 8.532843177179282e-17,
+            "position_error_m": 0.0,
+            "reason": "",
+            "reference_command_id": 1,
+            "status": "ok"
+          }
+        }
+      },
+      "tick": 1,
+      "time_ns": 20000000,
+      "type": "tick",
+      "weights": {
+        "left_arm": {
+          "A": 1.0
+        },
+        "right_arm": {
+          "A": 1.0
+        }
+      }
+    },
+    {
+      "backend_lifecycle_state": "RUNNING",
+      "control_fault": null,
+      "decision_ns": 40000000,
+      "episode_id": "pre_split_fixed",
+      "events": [],
+      "hands": {
+        "left_arm": {
+          "command_result": {
+            "actuator_space": "mock_opening_fraction",
+            "actuator_values": [],
+            "attempt_tick": 2,
+            "attempted": true,
+            "command_space": "opening_fraction",
+            "decision_ns": 40000000,
+            "exception": null,
+            "outcome": "rejected",
+            "reason": "target_held:tracking_position_error",
+            "sent_time_ns": null,
+            "sent_values": [],
+            "target_id": "left_arm",
+            "time_ns": 40000000
+          },
+          "model": "ufactory_xarm_gripper",
+          "observed_after": {
+            "available_time_ns": 60000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "driver_positions_rad": [
+              0.0,
+              0.0
+            ],
+            "jaw_opening_m": 0.088924,
+            "observed_time_ns": 60000000,
+            "opening_fraction": 1.0,
+            "origin": "simulated_measurement",
+            "pad_center_distance_m": 0.092924
+          },
+          "observed_before": {
+            "available_time_ns": 40000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "driver_positions_rad": [
+              0.0,
+              0.0
+            ],
+            "jaw_opening_m": 0.088924,
+            "observed_time_ns": 40000000,
+            "opening_fraction": 1.0,
+            "origin": "simulated_measurement",
+            "pad_center_distance_m": 0.092924
+          },
+          "requested": {
+            "convention": "1_open_0_closed",
+            "input_present": false,
+            "intent": "hold",
+            "keys": null,
+            "opening_fraction": 1.0,
+            "rate_fraction_per_s": null,
+            "source": null,
+            "unit": "fraction_of_xarm_gripper_driver_travel"
+          },
+          "target_id": "left_arm",
+          "units": {
+            "actuator": "xarm_gripper_ctrl_count",
+            "driver_position": "rad",
+            "jaw_opening": "m",
+            "opening_fraction": "fraction_of_xarm_gripper_driver_travel",
+            "pad_center_distance": "m"
+          }
+        },
+        "right_arm": {
+          "command_result": {
+            "actuator_space": "mock_opening_fraction",
+            "actuator_values": [
+              1.0
+            ],
+            "attempt_tick": 2,
+            "attempted": true,
+            "command_space": "opening_fraction",
+            "decision_ns": 40000000,
+            "exception": null,
+            "outcome": "accepted",
+            "reason": "",
+            "sent_time_ns": 40000000,
+            "sent_values": [
+              1.0
+            ],
+            "target_id": "right_arm",
+            "time_ns": 40000000
+          },
+          "model": "ufactory_xarm_gripper",
+          "observed_after": {
+            "available_time_ns": 60000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "driver_positions_rad": [
+              0.0,
+              0.0
+            ],
+            "jaw_opening_m": 0.088924,
+            "observed_time_ns": 60000000,
+            "opening_fraction": 1.0,
+            "origin": "simulated_measurement",
+            "pad_center_distance_m": 0.092924
+          },
+          "observed_before": {
+            "available_time_ns": 40000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "driver_positions_rad": [
+              0.0,
+              0.0
+            ],
+            "jaw_opening_m": 0.088924,
+            "observed_time_ns": 40000000,
+            "opening_fraction": 1.0,
+            "origin": "simulated_measurement",
+            "pad_center_distance_m": 0.092924
+          },
+          "requested": {
+            "convention": "1_open_0_closed",
+            "input_present": false,
+            "intent": "hold",
+            "keys": null,
+            "opening_fraction": 1.0,
+            "rate_fraction_per_s": null,
+            "source": null,
+            "unit": "fraction_of_xarm_gripper_driver_travel"
+          },
+          "target_id": "right_arm",
+          "units": {
+            "actuator": "xarm_gripper_ctrl_count",
+            "driver_position": "rad",
+            "jaw_opening": "m",
+            "opening_fraction": "fraction_of_xarm_gripper_driver_travel",
+            "pad_center_distance": "m"
+          }
+        }
+      },
+      "raw_inputs": {
+        "left_arm": {
+          "A": {
+            "available_time_ns": 40000000,
+            "operator_id": "A",
+            "pose": {
+              "position": [
+                0.055,
+                0.0,
+                0.015
+              ],
+              "quaternion_xyzw": [
+                0.0,
+                0.04997916927067833,
+                0.0,
+                0.9987502603949663
+              ]
+            },
+            "sequence": 2,
+            "session_time_ns": 40000000,
+            "source_epoch": 0
+          }
+        },
+        "right_arm": {
+          "A": {
+            "available_time_ns": 40000000,
+            "operator_id": "A",
+            "pose": {
+              "position": [
+                0.055,
+                0.0,
+                0.015
+              ],
+              "quaternion_xyzw": [
+                0.0,
+                0.04997916927067833,
+                0.0,
+                0.9987502603949663
+              ]
+            },
+            "sequence": 2,
+            "session_time_ns": 40000000,
+            "source_epoch": 0
+          }
+        }
+      },
+      "samples": {
+        "left_arm": {
+          "A": {
+            "available_time_ns": 40000000,
+            "operator_id": "A",
+            "pose": {
+              "position": [
+                0.055,
+                0.0,
+                0.015
+              ],
+              "quaternion_xyzw": [
+                0.0,
+                0.04997916927067833,
+                0.0,
+                0.9987502603949663
+              ]
+            },
+            "sequence": 2,
+            "session_time_ns": 40000000,
+            "source_epoch": 0
+          }
+        },
+        "right_arm": {
+          "A": {
+            "available_time_ns": 40000000,
+            "operator_id": "A",
+            "pose": {
+              "position": [
+                0.055,
+                0.0,
+                0.015
+              ],
+              "quaternion_xyzw": [
+                0.0,
+                0.04997916927067833,
+                0.0,
+                0.9987502603949663
+              ]
+            },
+            "sequence": 2,
+            "session_time_ns": 40000000,
+            "source_epoch": 0
+          }
+        }
+      },
+      "targets": {
+        "left_arm": {
+          "after": {
+            "available_time_ns": 60000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "joint_positions": [],
+            "observed_time_ns": 60000000,
+            "origin": "simulated_measurement",
+            "pose": {
+              "position": [
+                0.0,
+                0.3480000000000001,
+                1.243
+              ],
+              "quaternion_xyzw": [
+                -0.7071067811865476,
+                0.0,
+                0.0,
+                0.7071067811865476
+              ]
+            },
+            "reason": "",
+            "validity": "valid"
+          },
+          "after_time_ns": 60000000,
+          "available_time_ns": 40000000,
+          "clock_id": "synthetic_session",
+          "command": null,
+          "command_result": {
+            "accepted_target": null,
+            "attempt_tick": 2,
+            "attempted": false,
+            "command_id": null,
+            "command_space": null,
+            "decision_ns": 40000000,
+            "exception": null,
+            "outcome": "not_sent",
+            "reason": "tracking_position_error",
+            "sent_time_ns": null,
+            "sent_values": null,
+            "target_id": "left_arm",
+            "time_ns": 40000000
+          },
+          "decision": {
+            "command_id": null,
+            "decision_ns": 40000000,
+            "delta_position_m": null,
+            "delta_rotvec_rad": null,
+            "inputs": {},
+            "interval_start_ns": 20000000,
+            "limited_target": null,
+            "mode": "previous_target",
+            "pending_command_id": null,
+            "raw_target": null,
+            "reason": "tracking_position_error",
+            "reference": null,
+            "status": "HOLD",
+            "time_ns": 40000000,
+            "weights": {
+              "A": 1.0
+            }
+          },
+          "lifecycle": {
+            "controller_hold_before": "tracking_position_error",
+            "hold_reason": "tracking_position_error",
+            "rearm": "not_requested",
+            "rearm_requested": false,
+            "state_after": "HOLD",
+            "state_before": "HOLD"
+          },
+          "observed": {
+            "available_time_ns": 40000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "joint_positions": [],
+            "observed_time_ns": 40000000,
+            "origin": "simulated_measurement",
+            "pose": {
+              "position": [
+                0.0,
+                0.3480000000000001,
+                1.243
+              ],
+              "quaternion_xyzw": [
+                -0.7071067811865476,
+                0.0,
+                0.0,
+                0.7071067811865476
+              ]
+            },
+            "reason": "",
+            "validity": "valid"
+          },
+          "observed_time_ns": 40000000,
+          "tracking": {
+            "after_measurement_status": "ok",
+            "after_orientation_error_rad": 0.08117449009293667,
+            "after_position_error_m": 0.007999999999999985,
+            "age_ns": 0,
+            "available_time_ns": 40000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "fresh": true,
+            "max_orientation_error_rad": 100.0,
+            "max_position_error_m": 0.005,
+            "observed_time_ns": 40000000,
+            "orientation_error_rad": 0.08117449009293667,
+            "position_error_m": 0.007999999999999985,
+            "reason": "",
+            "reference_command_id": 2,
+            "status": "ok"
+          }
+        },
+        "right_arm": {
+          "after": {
+            "available_time_ns": 60000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "joint_positions": [],
+            "observed_time_ns": 60000000,
+            "origin": "simulated_measurement",
+            "pose": {
+              "position": [
+                0.007915616240751195,
+                -0.3480000000000001,
+                1.2451588044292958
+              ],
+              "quaternion_xyzw": [
+                0.70680204366738,
+                0.020757434032536645,
+                -0.020757434032536645,
+                0.70680204366738
+              ]
+            },
+            "reason": "",
+            "validity": "valid"
+          },
+          "after_time_ns": 60000000,
+          "available_time_ns": 40000000,
+          "clock_id": "synthetic_session",
+          "command": {
+            "accepted_target": {
+              "position": [
+                0.015436221139803715,
+                -0.3480000000000001,
+                1.2472098784926737
+              ],
+              "quaternion_xyzw": [
+                0.7062230818371108,
+                0.03534060950936697,
+                -0.03534060950936697,
+                0.7062230818371108
+              ]
+            },
+            "attempt_tick": 2,
+            "command_id": 3,
+            "command_space": "tcp_pose_xyzw",
+            "outcome": "accepted",
+            "reason": "",
+            "sent_time_ns": 40000000,
+            "sent_values": [
+              0.015436221139803715,
+              -0.3480000000000001,
+              1.2472098784926737,
+              0.7062230818371108,
+              0.03534060950936697,
+              -0.03534060950936697,
+              0.7062230818371108
+            ],
+            "target_id": "right_arm"
+          },
+          "command_result": {
+            "accepted_target": {
+              "position": [
+                0.015436221139803715,
+                -0.3480000000000001,
+                1.2472098784926737
+              ],
+              "quaternion_xyzw": [
+                0.7062230818371108,
+                0.03534060950936697,
+                -0.03534060950936697,
+                0.7062230818371108
+              ]
+            },
+            "attempt_tick": 2,
+            "attempted": true,
+            "command_id": 3,
+            "command_space": "tcp_pose_xyzw",
+            "decision_ns": 40000000,
+            "exception": null,
+            "outcome": "accepted",
+            "reason": "",
+            "sent_time_ns": 40000000,
+            "sent_values": [
+              0.015436221139803715,
+              -0.3480000000000001,
+              1.2472098784926737,
+              0.7062230818371108,
+              0.03534060950936697,
+              -0.03534060950936697,
+              0.7062230818371108
+            ],
+            "target_id": "right_arm",
+            "time_ns": 40000000
+          },
+          "decision": {
+            "command_id": 3,
+            "decision_ns": 40000000,
+            "delta_position_m": [
+              0.010354030448884832,
+              0.0,
+              0.0028238264860594997
+            ],
+            "delta_rotvec_rad": [
+              0.0,
+              0.018825509907063328,
+              0.0
+            ],
+            "inputs": {
+              "A": {
+                "delta_position_m": [
+                  0.010354030448884832,
+                  0.0,
+                  0.0028238264860594997
+                ],
+                "delta_rotvec_rad": [
+                  0.0,
+                  0.018825509907063328,
+                  0.0
+                ],
+                "end": {
+                  "age_ns": 0,
+                  "method": "exact",
+                  "pose": {
+                    "position": [
+                      0.055,
+                      0.0,
+                      0.015
+                    ],
+                    "quaternion_xyzw": [
+                      0.0,
+                      0.04997916927067833,
+                      0.0,
+                      0.9987502603949663
+                    ]
+                  },
+                  "reason": "",
+                  "sources": [
+                    {
+                      "available_time_ns": 40000000,
+                      "operator_id": "A",
+                      "pose": {
+                        "position": [
+                          0.055,
+                          0.0,
+                          0.015
+                        ],
+                        "quaternion_xyzw": [
+                          0.0,
+                          0.04997916927067833,
+                          0.0,
+                          0.9987502603949663
+                        ]
+                      },
+                      "sequence": 2,
+                      "session_time_ns": 40000000,
+                      "source_epoch": 0
+                    }
+                  ],
+                  "time_ns": 40000000
+                },
+                "reason": "increment",
+                "start": {
+                  "age_ns": 0,
+                  "method": "exact",
+                  "pose": {
+                    "position": [
+                      0.04464596955111517,
+                      0.0,
+                      0.0121761735139405
+                    ],
+                    "quaternion_xyzw": [
+                      0.0,
+                      0.04057610257068028,
+                      0.0,
+                      0.999176450833472
+                    ]
+                  },
+                  "reason": "",
+                  "sources": [
+                    {
+                      "available_time_ns": 20000000,
+                      "operator_id": "A",
+                      "pose": {
+                        "position": [
+                          0.04464596955111517,
+                          0.0,
+                          0.0121761735139405
+                        ],
+                        "quaternion_xyzw": [
+                          0.0,
+                          0.04057610257068028,
+                          0.0,
+                          0.999176450833472
+                        ]
+                      },
+                      "sequence": 1,
+                      "session_time_ns": 20000000,
+                      "source_epoch": 0
+                    }
+                  ],
+                  "time_ns": 20000000
+                }
+              }
+            },
+            "interval_start_ns": 20000000,
+            "limited_target": {
+              "position": [
+                0.015436221139803715,
+                -0.3480000000000001,
+                1.2472098784926737
+              ],
+              "quaternion_xyzw": [
+                0.7062230818371108,
+                0.03534060950936697,
+                -0.03534060950936697,
+                0.7062230818371108
+              ]
+            },
+            "mode": "previous_target",
+            "pending_command_id": null,
+            "raw_target": {
+              "position": [
+                0.01807214101878669,
+                -0.3480000000000001,
+                1.2479287657323965
+              ],
+              "quaternion_xyzw": [
+                0.7062230818371108,
+                0.03534060950936697,
+                -0.03534060950936697,
+                0.7062230818371108
+              ]
+            },
+            "reason": "increment",
+            "reference": {
+              "position": [
+                0.007718110569901858,
+                -0.3480000000000001,
+                1.245104939246337
+              ],
+              "quaternion_xyzw": [
+                0.706524443986255,
+                0.02869163728184893,
+                -0.02869163728184893,
+                0.706524443986255
+              ]
+            },
+            "status": "CANDIDATE",
+            "time_ns": 40000000,
+            "weights": {
+              "A": 1.0
+            }
+          },
+          "lifecycle": {
+            "controller_hold_before": "",
+            "hold_reason": "tracking_position_error",
+            "rearm": "not_requested",
+            "rearm_requested": false,
+            "state_after": "HOLD",
+            "state_before": "RUNNING"
+          },
+          "observed": {
+            "available_time_ns": 40000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "joint_positions": [],
+            "observed_time_ns": 40000000,
+            "origin": "simulated_measurement",
+            "pose": {
+              "position": [
+                0.003036839874204235,
+                -0.3480000000000001,
+                1.2438282290566014
+              ],
+              "quaternion_xyzw": [
+                0.7070166143738962,
+                0.011291899719415733,
+                -0.011291899719415733,
+                0.7070166143738962
+              ]
+            },
+            "reason": "",
+            "validity": "valid"
+          },
+          "observed_time_ns": 40000000,
+          "tracking": {
+            "after_measurement_status": "ok",
+            "after_orientation_error_rad": 0.041280674996124166,
+            "after_position_error_m": 0.00779528080707259,
+            "age_ns": 0,
+            "available_time_ns": 40000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "fresh": true,
+            "max_orientation_error_rad": 100.0,
+            "max_position_error_m": 0.005,
+            "observed_time_ns": 40000000,
+            "orientation_error_rad": 0.04923481702790551,
+            "position_error_m": 0.004852245277701016,
+            "reason": "",
+            "reference_command_id": 2,
+            "status": "ok"
+          }
+        }
+      },
+      "tick": 2,
+      "time_ns": 40000000,
+      "type": "tick",
+      "weights": {
+        "left_arm": {
+          "A": 1.0
+        },
+        "right_arm": {
+          "A": 1.0
+        }
+      }
+    },
+    {
+      "backend_lifecycle_state": "RUNNING",
+      "control_fault": null,
+      "decision_ns": 60000000,
+      "episode_id": "pre_split_fixed",
+      "events": [
+        {
+          "kind": "rearm",
+          "reason": "operator_verified",
+          "targets": [
+            "left_arm"
+          ],
+          "tick": 3
+        }
+      ],
+      "hands": {
+        "left_arm": {
+          "command_result": {
+            "actuator_space": "mock_opening_fraction",
+            "actuator_values": [
+              1.0
+            ],
+            "attempt_tick": 3,
+            "attempted": true,
+            "command_space": "opening_fraction",
+            "decision_ns": 60000000,
+            "exception": null,
+            "outcome": "accepted",
+            "reason": "",
+            "sent_time_ns": 60000000,
+            "sent_values": [
+              1.0
+            ],
+            "target_id": "left_arm",
+            "time_ns": 60000000
+          },
+          "model": "ufactory_xarm_gripper",
+          "observed_after": {
+            "available_time_ns": 80000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "driver_positions_rad": [
+              0.0,
+              0.0
+            ],
+            "jaw_opening_m": 0.088924,
+            "observed_time_ns": 80000000,
+            "opening_fraction": 1.0,
+            "origin": "simulated_measurement",
+            "pad_center_distance_m": 0.092924
+          },
+          "observed_before": {
+            "available_time_ns": 60000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "driver_positions_rad": [
+              0.0,
+              0.0
+            ],
+            "jaw_opening_m": 0.088924,
+            "observed_time_ns": 60000000,
+            "opening_fraction": 1.0,
+            "origin": "simulated_measurement",
+            "pad_center_distance_m": 0.092924
+          },
+          "requested": {
+            "convention": "1_open_0_closed",
+            "input_present": false,
+            "intent": "hold",
+            "keys": null,
+            "opening_fraction": 1.0,
+            "rate_fraction_per_s": null,
+            "source": null,
+            "unit": "fraction_of_xarm_gripper_driver_travel"
+          },
+          "target_id": "left_arm",
+          "units": {
+            "actuator": "xarm_gripper_ctrl_count",
+            "driver_position": "rad",
+            "jaw_opening": "m",
+            "opening_fraction": "fraction_of_xarm_gripper_driver_travel",
+            "pad_center_distance": "m"
+          }
+        },
+        "right_arm": {
+          "command_result": {
+            "actuator_space": "mock_opening_fraction",
+            "actuator_values": [],
+            "attempt_tick": 3,
+            "attempted": true,
+            "command_space": "opening_fraction",
+            "decision_ns": 60000000,
+            "exception": null,
+            "outcome": "rejected",
+            "reason": "target_held:tracking_position_error",
+            "sent_time_ns": null,
+            "sent_values": [],
+            "target_id": "right_arm",
+            "time_ns": 60000000
+          },
+          "model": "ufactory_xarm_gripper",
+          "observed_after": {
+            "available_time_ns": 80000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "driver_positions_rad": [
+              0.0,
+              0.0
+            ],
+            "jaw_opening_m": 0.088924,
+            "observed_time_ns": 80000000,
+            "opening_fraction": 1.0,
+            "origin": "simulated_measurement",
+            "pad_center_distance_m": 0.092924
+          },
+          "observed_before": {
+            "available_time_ns": 60000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "driver_positions_rad": [
+              0.0,
+              0.0
+            ],
+            "jaw_opening_m": 0.088924,
+            "observed_time_ns": 60000000,
+            "opening_fraction": 1.0,
+            "origin": "simulated_measurement",
+            "pad_center_distance_m": 0.092924
+          },
+          "requested": {
+            "convention": "1_open_0_closed",
+            "input_present": false,
+            "intent": "hold",
+            "keys": null,
+            "opening_fraction": 1.0,
+            "rate_fraction_per_s": null,
+            "source": null,
+            "unit": "fraction_of_xarm_gripper_driver_travel"
+          },
+          "target_id": "right_arm",
+          "units": {
+            "actuator": "xarm_gripper_ctrl_count",
+            "driver_position": "rad",
+            "jaw_opening": "m",
+            "opening_fraction": "fraction_of_xarm_gripper_driver_travel",
+            "pad_center_distance": "m"
+          }
+        }
+      },
+      "raw_inputs": {
+        "left_arm": {
+          "A": {
+            "available_time_ns": 60000000,
+            "operator_id": "A",
+            "pose": {
+              "position": [
+                0.02138067431620136,
+                0.0,
+                0.005831092995327643
+              ],
+              "quaternion_xyzw": [
+                0.0,
+                0.019435752805340073,
+                0.0,
+                0.9998111079163352
+              ]
+            },
+            "sequence": 3,
+            "session_time_ns": 60000000,
+            "source_epoch": 0
+          }
+        },
+        "right_arm": {
+          "A": {
+            "available_time_ns": 60000000,
+            "operator_id": "A",
+            "pose": {
+              "position": [
+                0.02138067431620136,
+                0.0,
+                0.005831092995327643
+              ],
+              "quaternion_xyzw": [
+                0.0,
+                0.019435752805340073,
+                0.0,
+                0.9998111079163352
+              ]
+            },
+            "sequence": 3,
+            "session_time_ns": 60000000,
+            "source_epoch": 0
+          }
+        }
+      },
+      "samples": {
+        "left_arm": {
+          "A": {
+            "available_time_ns": 60000000,
+            "operator_id": "A",
+            "pose": {
+              "position": [
+                0.02138067431620136,
+                0.0,
+                0.005831092995327643
+              ],
+              "quaternion_xyzw": [
+                0.0,
+                0.019435752805340073,
+                0.0,
+                0.9998111079163352
+              ]
+            },
+            "sequence": 3,
+            "session_time_ns": 60000000,
+            "source_epoch": 0
+          }
+        },
+        "right_arm": {
+          "A": {
+            "available_time_ns": 60000000,
+            "operator_id": "A",
+            "pose": {
+              "position": [
+                0.02138067431620136,
+                0.0,
+                0.005831092995327643
+              ],
+              "quaternion_xyzw": [
+                0.0,
+                0.019435752805340073,
+                0.0,
+                0.9998111079163352
+              ]
+            },
+            "sequence": 3,
+            "session_time_ns": 60000000,
+            "source_epoch": 0
+          }
+        }
+      },
+      "targets": {
+        "left_arm": {
+          "after": {
+            "available_time_ns": 80000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "joint_positions": [],
+            "observed_time_ns": 80000000,
+            "origin": "simulated_measurement",
+            "pose": {
+              "position": [
+                0.0,
+                0.3480000000000001,
+                1.243
+              ],
+              "quaternion_xyzw": [
+                -0.7071067811865476,
+                0.0,
+                0.0,
+                0.7071067811865476
+              ]
+            },
+            "reason": "",
+            "validity": "valid"
+          },
+          "after_time_ns": 80000000,
+          "available_time_ns": 60000000,
+          "clock_id": "synthetic_session",
+          "command": {
+            "accepted_target": {
+              "position": [
+                0.0,
+                0.3480000000000001,
+                1.243
+              ],
+              "quaternion_xyzw": [
+                -0.7071067811865476,
+                0.0,
+                0.0,
+                0.7071067811865476
+              ]
+            },
+            "attempt_tick": 3,
+            "command_id": 3,
+            "command_space": "tcp_pose_xyzw",
+            "outcome": "accepted",
+            "reason": "",
+            "sent_time_ns": 60000000,
+            "sent_values": [
+              0.0,
+              0.3480000000000001,
+              1.243,
+              -0.7071067811865476,
+              0.0,
+              0.0,
+              0.7071067811865476
+            ],
+            "target_id": "left_arm"
+          },
+          "command_result": {
+            "accepted_target": {
+              "position": [
+                0.0,
+                0.3480000000000001,
+                1.243
+              ],
+              "quaternion_xyzw": [
+                -0.7071067811865476,
+                0.0,
+                0.0,
+                0.7071067811865476
+              ]
+            },
+            "attempt_tick": 3,
+            "attempted": true,
+            "command_id": 3,
+            "command_space": "tcp_pose_xyzw",
+            "decision_ns": 60000000,
+            "exception": null,
+            "outcome": "accepted",
+            "reason": "",
+            "sent_time_ns": 60000000,
+            "sent_values": [
+              0.0,
+              0.3480000000000001,
+              1.243,
+              -0.7071067811865476,
+              0.0,
+              0.0,
+              0.7071067811865476
+            ],
+            "target_id": "left_arm",
+            "time_ns": 60000000
+          },
+          "decision": {
+            "command_id": 3,
+            "decision_ns": 60000000,
+            "delta_position_m": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "delta_rotvec_rad": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "inputs": {
+              "A": {
+                "delta_position_m": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "delta_rotvec_rad": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "end": {
+                  "age_ns": 0,
+                  "method": "exact",
+                  "pose": {
+                    "position": [
+                      0.02138067431620136,
+                      0.0,
+                      0.005831092995327643
+                    ],
+                    "quaternion_xyzw": [
+                      0.0,
+                      0.019435752805340073,
+                      0.0,
+                      0.9998111079163352
+                    ]
+                  },
+                  "reason": "",
+                  "sources": [
+                    {
+                      "available_time_ns": 60000000,
+                      "operator_id": "A",
+                      "pose": {
+                        "position": [
+                          0.02138067431620136,
+                          0.0,
+                          0.005831092995327643
+                        ],
+                        "quaternion_xyzw": [
+                          0.0,
+                          0.019435752805340073,
+                          0.0,
+                          0.9998111079163352
+                        ]
+                      },
+                      "sequence": 3,
+                      "session_time_ns": 60000000,
+                      "source_epoch": 0
+                    }
+                  ],
+                  "time_ns": 60000000
+                },
+                "reason": "baseline",
+                "start": null
+              }
+            },
+            "interval_start_ns": 60000000,
+            "limited_target": {
+              "position": [
+                0.0,
+                0.3480000000000001,
+                1.243
+              ],
+              "quaternion_xyzw": [
+                -0.7071067811865476,
+                0.0,
+                0.0,
+                0.7071067811865476
+              ]
+            },
+            "mode": "previous_target",
+            "pending_command_id": null,
+            "raw_target": {
+              "position": [
+                0.0,
+                0.3480000000000001,
+                1.243
+              ],
+              "quaternion_xyzw": [
+                -0.7071067811865476,
+                0.0,
+                0.0,
+                0.7071067811865476
+              ]
+            },
+            "reason": "baseline",
+            "reference": {
+              "position": [
+                0.0,
+                0.3480000000000001,
+                1.243
+              ],
+              "quaternion_xyzw": [
+                -0.7071067811865476,
+                0.0,
+                0.0,
+                0.7071067811865476
+              ]
+            },
+            "status": "CANDIDATE",
+            "time_ns": 60000000,
+            "weights": {
+              "A": 1.0
+            }
+          },
+          "lifecycle": {
+            "controller_hold_before": "",
+            "hold_reason": "",
+            "rearm": "accepted",
+            "rearm_requested": true,
+            "state_after": "RUNNING",
+            "state_before": "HOLD"
+          },
+          "observed": {
+            "available_time_ns": 60000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "joint_positions": [],
+            "observed_time_ns": 60000000,
+            "origin": "simulated_measurement",
+            "pose": {
+              "position": [
+                0.0,
+                0.3480000000000001,
+                1.243
+              ],
+              "quaternion_xyzw": [
+                -0.7071067811865476,
+                0.0,
+                0.0,
+                0.7071067811865476
+              ]
+            },
+            "reason": "",
+            "validity": "valid"
+          },
+          "observed_time_ns": 60000000,
+          "tracking": {
+            "after_measurement_status": "ok",
+            "after_orientation_error_rad": 8.532843177179282e-17,
+            "after_position_error_m": 0.0,
+            "age_ns": 0,
+            "available_time_ns": 60000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "fresh": true,
+            "max_orientation_error_rad": 100.0,
+            "max_position_error_m": 0.005,
+            "observed_time_ns": 60000000,
+            "orientation_error_rad": null,
+            "position_error_m": null,
+            "reason": "",
+            "reference_command_id": null,
+            "status": "ok"
+          }
+        },
+        "right_arm": {
+          "after": {
+            "available_time_ns": 80000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "joint_positions": [],
+            "observed_time_ns": 80000000,
+            "origin": "simulated_measurement",
+            "pose": {
+              "position": [
+                0.007915616240751195,
+                -0.3480000000000001,
+                1.2451588044292958
+              ],
+              "quaternion_xyzw": [
+                0.70680204366738,
+                0.020757434032536645,
+                -0.020757434032536645,
+                0.70680204366738
+              ]
+            },
+            "reason": "",
+            "validity": "valid"
+          },
+          "after_time_ns": 80000000,
+          "available_time_ns": 60000000,
+          "clock_id": "synthetic_session",
+          "command": null,
+          "command_result": {
+            "accepted_target": null,
+            "attempt_tick": 3,
+            "attempted": false,
+            "command_id": null,
+            "command_space": null,
+            "decision_ns": 60000000,
+            "exception": null,
+            "outcome": "not_sent",
+            "reason": "tracking_position_error",
+            "sent_time_ns": null,
+            "sent_values": null,
+            "target_id": "right_arm",
+            "time_ns": 60000000
+          },
+          "decision": {
+            "command_id": null,
+            "decision_ns": 60000000,
+            "delta_position_m": null,
+            "delta_rotvec_rad": null,
+            "inputs": {},
+            "interval_start_ns": 40000000,
+            "limited_target": null,
+            "mode": "previous_target",
+            "pending_command_id": null,
+            "raw_target": null,
+            "reason": "tracking_position_error",
+            "reference": null,
+            "status": "HOLD",
+            "time_ns": 60000000,
+            "weights": {
+              "A": 1.0
+            }
+          },
+          "lifecycle": {
+            "controller_hold_before": "tracking_position_error",
+            "hold_reason": "tracking_position_error",
+            "rearm": "not_requested",
+            "rearm_requested": false,
+            "state_after": "HOLD",
+            "state_before": "HOLD"
+          },
+          "observed": {
+            "available_time_ns": 60000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "joint_positions": [],
+            "observed_time_ns": 60000000,
+            "origin": "simulated_measurement",
+            "pose": {
+              "position": [
+                0.007915616240751195,
+                -0.3480000000000001,
+                1.2451588044292958
+              ],
+              "quaternion_xyzw": [
+                0.70680204366738,
+                0.020757434032536645,
+                -0.020757434032536645,
+                0.70680204366738
+              ]
+            },
+            "reason": "",
+            "validity": "valid"
+          },
+          "observed_time_ns": 60000000,
+          "tracking": {
+            "after_measurement_status": "ok",
+            "after_orientation_error_rad": 0.041280674996124166,
+            "after_position_error_m": 0.00779528080707259,
+            "age_ns": 0,
+            "available_time_ns": 60000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "fresh": true,
+            "max_orientation_error_rad": 100.0,
+            "max_position_error_m": 0.005,
+            "observed_time_ns": 60000000,
+            "orientation_error_rad": 0.041280674996124166,
+            "position_error_m": 0.00779528080707259,
+            "reason": "",
+            "reference_command_id": 3,
+            "status": "ok"
+          }
+        }
+      },
+      "tick": 3,
+      "time_ns": 60000000,
+      "type": "tick",
+      "weights": {
+        "left_arm": {
+          "A": 1.0
+        },
+        "right_arm": {
+          "A": 1.0
+        }
+      }
+    },
+    {
+      "backend_lifecycle_state": "RUNNING",
+      "control_fault": null,
+      "decision_ns": 80000000,
+      "episode_id": "pre_split_fixed",
+      "events": [],
+      "hands": {
+        "left_arm": {
+          "command_result": {
+            "actuator_space": "mock_opening_fraction",
+            "actuator_values": [
+              1.0
+            ],
+            "attempt_tick": 4,
+            "attempted": true,
+            "command_space": "opening_fraction",
+            "decision_ns": 80000000,
+            "exception": null,
+            "outcome": "accepted",
+            "reason": "",
+            "sent_time_ns": 80000000,
+            "sent_values": [
+              1.0
+            ],
+            "target_id": "left_arm",
+            "time_ns": 80000000
+          },
+          "model": "ufactory_xarm_gripper",
+          "observed_after": {
+            "available_time_ns": 100000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "driver_positions_rad": [
+              0.0,
+              0.0
+            ],
+            "jaw_opening_m": 0.088924,
+            "observed_time_ns": 100000000,
+            "opening_fraction": 1.0,
+            "origin": "simulated_measurement",
+            "pad_center_distance_m": 0.092924
+          },
+          "observed_before": {
+            "available_time_ns": 80000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "driver_positions_rad": [
+              0.0,
+              0.0
+            ],
+            "jaw_opening_m": 0.088924,
+            "observed_time_ns": 80000000,
+            "opening_fraction": 1.0,
+            "origin": "simulated_measurement",
+            "pad_center_distance_m": 0.092924
+          },
+          "requested": {
+            "convention": "1_open_0_closed",
+            "input_present": false,
+            "intent": "hold",
+            "keys": null,
+            "opening_fraction": 1.0,
+            "rate_fraction_per_s": null,
+            "source": null,
+            "unit": "fraction_of_xarm_gripper_driver_travel"
+          },
+          "target_id": "left_arm",
+          "units": {
+            "actuator": "xarm_gripper_ctrl_count",
+            "driver_position": "rad",
+            "jaw_opening": "m",
+            "opening_fraction": "fraction_of_xarm_gripper_driver_travel",
+            "pad_center_distance": "m"
+          }
+        },
+        "right_arm": {
+          "command_result": {
+            "actuator_space": "mock_opening_fraction",
+            "actuator_values": [],
+            "attempt_tick": 4,
+            "attempted": true,
+            "command_space": "opening_fraction",
+            "decision_ns": 80000000,
+            "exception": null,
+            "outcome": "rejected",
+            "reason": "target_held:tracking_position_error",
+            "sent_time_ns": null,
+            "sent_values": [],
+            "target_id": "right_arm",
+            "time_ns": 80000000
+          },
+          "model": "ufactory_xarm_gripper",
+          "observed_after": {
+            "available_time_ns": 100000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "driver_positions_rad": [
+              0.0,
+              0.0
+            ],
+            "jaw_opening_m": 0.088924,
+            "observed_time_ns": 100000000,
+            "opening_fraction": 1.0,
+            "origin": "simulated_measurement",
+            "pad_center_distance_m": 0.092924
+          },
+          "observed_before": {
+            "available_time_ns": 80000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "driver_positions_rad": [
+              0.0,
+              0.0
+            ],
+            "jaw_opening_m": 0.088924,
+            "observed_time_ns": 80000000,
+            "opening_fraction": 1.0,
+            "origin": "simulated_measurement",
+            "pad_center_distance_m": 0.092924
+          },
+          "requested": {
+            "convention": "1_open_0_closed",
+            "input_present": false,
+            "intent": "hold",
+            "keys": null,
+            "opening_fraction": 1.0,
+            "rate_fraction_per_s": null,
+            "source": null,
+            "unit": "fraction_of_xarm_gripper_driver_travel"
+          },
+          "target_id": "right_arm",
+          "units": {
+            "actuator": "xarm_gripper_ctrl_count",
+            "driver_position": "rad",
+            "jaw_opening": "m",
+            "opening_fraction": "fraction_of_xarm_gripper_driver_travel",
+            "pad_center_distance": "m"
+          }
+        }
+      },
+      "raw_inputs": {
+        "left_arm": {
+          "A": {
+            "available_time_ns": 80000000,
+            "operator_id": "A",
+            "pose": {
+              "position": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "quaternion_xyzw": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            },
+            "sequence": 4,
+            "session_time_ns": 80000000,
+            "source_epoch": 0
+          }
+        },
+        "right_arm": {
+          "A": {
+            "available_time_ns": 80000000,
+            "operator_id": "A",
+            "pose": {
+              "position": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "quaternion_xyzw": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            },
+            "sequence": 4,
+            "session_time_ns": 80000000,
+            "source_epoch": 0
+          }
+        }
+      },
+      "samples": {
+        "left_arm": {
+          "A": {
+            "available_time_ns": 80000000,
+            "operator_id": "A",
+            "pose": {
+              "position": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "quaternion_xyzw": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            },
+            "sequence": 4,
+            "session_time_ns": 80000000,
+            "source_epoch": 0
+          }
+        },
+        "right_arm": {
+          "A": {
+            "available_time_ns": 80000000,
+            "operator_id": "A",
+            "pose": {
+              "position": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "quaternion_xyzw": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            },
+            "sequence": 4,
+            "session_time_ns": 80000000,
+            "source_epoch": 0
+          }
+        }
+      },
+      "targets": {
+        "left_arm": {
+          "after": {
+            "available_time_ns": 100000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "joint_positions": [],
+            "observed_time_ns": 100000000,
+            "origin": "simulated_measurement",
+            "pose": {
+              "position": [
+                0.0,
+                0.3480000000000001,
+                1.243
+              ],
+              "quaternion_xyzw": [
+                -0.7071067811865476,
+                0.0,
+                0.0,
+                0.7071067811865476
+              ]
+            },
+            "reason": "",
+            "validity": "valid"
+          },
+          "after_time_ns": 100000000,
+          "available_time_ns": 80000000,
+          "clock_id": "synthetic_session",
+          "command": {
+            "accepted_target": {
+              "position": [
+                -0.007718110569901857,
+                0.3480000000000001,
+                1.2408950607536633
+              ],
+              "quaternion_xyzw": [
+                -0.7069732143132758,
+                -0.01374315260612143,
+                -0.01374315260612143,
+                0.7069732143132758
+              ]
+            },
+            "attempt_tick": 4,
+            "command_id": 4,
+            "command_space": "tcp_pose_xyzw",
+            "outcome": "accepted",
+            "reason": "",
+            "sent_time_ns": 80000000,
+            "sent_values": [
+              -0.007718110569901857,
+              0.3480000000000001,
+              1.2408950607536633,
+              -0.7069732143132758,
+              -0.01374315260612143,
+              -0.01374315260612143,
+              0.7069732143132758
+            ],
+            "target_id": "left_arm"
+          },
+          "command_result": {
+            "accepted_target": {
+              "position": [
+                -0.007718110569901857,
+                0.3480000000000001,
+                1.2408950607536633
+              ],
+              "quaternion_xyzw": [
+                -0.7069732143132758,
+                -0.01374315260612143,
+                -0.01374315260612143,
+                0.7069732143132758
+              ]
+            },
+            "attempt_tick": 4,
+            "attempted": true,
+            "command_id": 4,
+            "command_space": "tcp_pose_xyzw",
+            "decision_ns": 80000000,
+            "exception": null,
+            "outcome": "accepted",
+            "reason": "",
+            "sent_time_ns": 80000000,
+            "sent_values": [
+              -0.007718110569901857,
+              0.3480000000000001,
+              1.2408950607536633,
+              -0.7069732143132758,
+              -0.01374315260612143,
+              -0.01374315260612143,
+              0.7069732143132758
+            ],
+            "target_id": "left_arm",
+            "time_ns": 80000000
+          },
+          "decision": {
+            "command_id": 4,
+            "decision_ns": 80000000,
+            "delta_position_m": [
+              -0.02138067431620136,
+              0.0,
+              -0.005831092995327643
+            ],
+            "delta_rotvec_rad": [
+              0.0,
+              -0.038873953302184294,
+              0.0
+            ],
+            "inputs": {
+              "A": {
+                "delta_position_m": [
+                  -0.02138067431620136,
+                  0.0,
+                  -0.005831092995327643
+                ],
+                "delta_rotvec_rad": [
+                  0.0,
+                  -0.038873953302184294,
+                  0.0
+                ],
+                "end": {
+                  "age_ns": 0,
+                  "method": "exact",
+                  "pose": {
+                    "position": [
+                      0.0,
+                      0.0,
+                      0.0
+                    ],
+                    "quaternion_xyzw": [
+                      0.0,
+                      0.0,
+                      0.0,
+                      1.0
+                    ]
+                  },
+                  "reason": "",
+                  "sources": [
+                    {
+                      "available_time_ns": 80000000,
+                      "operator_id": "A",
+                      "pose": {
+                        "position": [
+                          0.0,
+                          0.0,
+                          0.0
+                        ],
+                        "quaternion_xyzw": [
+                          0.0,
+                          0.0,
+                          0.0,
+                          1.0
+                        ]
+                      },
+                      "sequence": 4,
+                      "session_time_ns": 80000000,
+                      "source_epoch": 0
+                    }
+                  ],
+                  "time_ns": 80000000
+                },
+                "reason": "increment",
+                "start": {
+                  "age_ns": 0,
+                  "method": "exact",
+                  "pose": {
+                    "position": [
+                      0.02138067431620136,
+                      0.0,
+                      0.005831092995327643
+                    ],
+                    "quaternion_xyzw": [
+                      0.0,
+                      0.019435752805340073,
+                      0.0,
+                      0.9998111079163352
+                    ]
+                  },
+                  "reason": "",
+                  "sources": [
+                    {
+                      "available_time_ns": 60000000,
+                      "operator_id": "A",
+                      "pose": {
+                        "position": [
+                          0.02138067431620136,
+                          0.0,
+                          0.005831092995327643
+                        ],
+                        "quaternion_xyzw": [
+                          0.0,
+                          0.019435752805340073,
+                          0.0,
+                          0.9998111079163352
+                        ]
+                      },
+                      "sequence": 3,
+                      "session_time_ns": 60000000,
+                      "source_epoch": 0
+                    }
+                  ],
+                  "time_ns": 60000000
+                }
+              }
+            },
+            "interval_start_ns": 60000000,
+            "limited_target": {
+              "position": [
+                -0.007718110569901857,
+                0.3480000000000001,
+                1.2408950607536633
+              ],
+              "quaternion_xyzw": [
+                -0.7069732143132758,
+                -0.01374315260612143,
+                -0.01374315260612143,
+                0.7069732143132758
+              ]
+            },
+            "mode": "previous_target",
+            "pending_command_id": null,
+            "raw_target": {
+              "position": [
+                -0.02138067431620136,
+                0.3480000000000001,
+                1.2371689070046725
+              ],
+              "quaternion_xyzw": [
+                -0.7069732143132758,
+                -0.01374315260612143,
+                -0.01374315260612143,
+                0.7069732143132758
+              ]
+            },
+            "reason": "increment",
+            "reference": {
+              "position": [
+                0.0,
+                0.3480000000000001,
+                1.243
+              ],
+              "quaternion_xyzw": [
+                -0.7071067811865476,
+                0.0,
+                0.0,
+                0.7071067811865476
+              ]
+            },
+            "status": "CANDIDATE",
+            "time_ns": 80000000,
+            "weights": {
+              "A": 1.0
+            }
+          },
+          "lifecycle": {
+            "controller_hold_before": "",
+            "hold_reason": "tracking_position_error",
+            "rearm": "not_requested",
+            "rearm_requested": false,
+            "state_after": "HOLD",
+            "state_before": "RUNNING"
+          },
+          "observed": {
+            "available_time_ns": 80000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "joint_positions": [],
+            "observed_time_ns": 80000000,
+            "origin": "simulated_measurement",
+            "pose": {
+              "position": [
+                0.0,
+                0.3480000000000001,
+                1.243
+              ],
+              "quaternion_xyzw": [
+                -0.7071067811865476,
+                0.0,
+                0.0,
+                0.7071067811865476
+              ]
+            },
+            "reason": "",
+            "validity": "valid"
+          },
+          "observed_time_ns": 80000000,
+          "tracking": {
+            "after_measurement_status": "ok",
+            "after_orientation_error_rad": 0.038873953302184294,
+            "after_position_error_m": 0.007999999999999985,
+            "age_ns": 0,
+            "available_time_ns": 80000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "fresh": true,
+            "max_orientation_error_rad": 100.0,
+            "max_position_error_m": 0.005,
+            "observed_time_ns": 80000000,
+            "orientation_error_rad": 8.532843177179282e-17,
+            "position_error_m": 0.0,
+            "reason": "",
+            "reference_command_id": 3,
+            "status": "ok"
+          }
+        },
+        "right_arm": {
+          "after": {
+            "available_time_ns": 100000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "joint_positions": [],
+            "observed_time_ns": 100000000,
+            "origin": "simulated_measurement",
+            "pose": {
+              "position": [
+                0.007915616240751195,
+                -0.3480000000000001,
+                1.2451588044292958
+              ],
+              "quaternion_xyzw": [
+                0.70680204366738,
+                0.020757434032536645,
+                -0.020757434032536645,
+                0.70680204366738
+              ]
+            },
+            "reason": "",
+            "validity": "valid"
+          },
+          "after_time_ns": 100000000,
+          "available_time_ns": 80000000,
+          "clock_id": "synthetic_session",
+          "command": null,
+          "command_result": {
+            "accepted_target": null,
+            "attempt_tick": 4,
+            "attempted": false,
+            "command_id": null,
+            "command_space": null,
+            "decision_ns": 80000000,
+            "exception": null,
+            "outcome": "not_sent",
+            "reason": "tracking_position_error",
+            "sent_time_ns": null,
+            "sent_values": null,
+            "target_id": "right_arm",
+            "time_ns": 80000000
+          },
+          "decision": {
+            "command_id": null,
+            "decision_ns": 80000000,
+            "delta_position_m": null,
+            "delta_rotvec_rad": null,
+            "inputs": {},
+            "interval_start_ns": 40000000,
+            "limited_target": null,
+            "mode": "previous_target",
+            "pending_command_id": null,
+            "raw_target": null,
+            "reason": "tracking_position_error",
+            "reference": null,
+            "status": "HOLD",
+            "time_ns": 80000000,
+            "weights": {
+              "A": 1.0
+            }
+          },
+          "lifecycle": {
+            "controller_hold_before": "tracking_position_error",
+            "hold_reason": "tracking_position_error",
+            "rearm": "not_requested",
+            "rearm_requested": false,
+            "state_after": "HOLD",
+            "state_before": "HOLD"
+          },
+          "observed": {
+            "available_time_ns": 80000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "joint_positions": [],
+            "observed_time_ns": 80000000,
+            "origin": "simulated_measurement",
+            "pose": {
+              "position": [
+                0.007915616240751195,
+                -0.3480000000000001,
+                1.2451588044292958
+              ],
+              "quaternion_xyzw": [
+                0.70680204366738,
+                0.020757434032536645,
+                -0.020757434032536645,
+                0.70680204366738
+              ]
+            },
+            "reason": "",
+            "validity": "valid"
+          },
+          "observed_time_ns": 80000000,
+          "tracking": {
+            "after_measurement_status": "ok",
+            "after_orientation_error_rad": 0.041280674996124166,
+            "after_position_error_m": 0.00779528080707259,
+            "age_ns": 0,
+            "available_time_ns": 80000000,
+            "clock_epoch": 0,
+            "clock_id": "synthetic_session",
+            "fresh": true,
+            "max_orientation_error_rad": 100.0,
+            "max_position_error_m": 0.005,
+            "observed_time_ns": 80000000,
+            "orientation_error_rad": 0.041280674996124166,
+            "position_error_m": 0.00779528080707259,
+            "reason": "",
+            "reference_command_id": 3,
+            "status": "ok"
+          }
+        }
+      },
+      "tick": 4,
+      "time_ns": 80000000,
+      "type": "tick",
+      "weights": {
+        "left_arm": {
+          "A": 1.0
+        },
+        "right_arm": {
+          "A": 1.0
+        }
+      }
+    }
+  ],
+  "episode_outcome": {
+    "control_outcome": "held_or_rejected",
+    "hold_ticks": 4,
+    "rejected_commands": 0,
+    "unknown_commands": 0
+  },
+  "operations": [
+    {
+      "operation": "connect",
+      "result": "returned"
+    },
+    {
+      "operation": "prepare",
+      "result": "returned",
+      "target_ids": null
+    },
+    {
+      "operation": "enable",
+      "result": "returned",
+      "target_ids": null
+    },
+    {
+      "operation": "observe",
+      "result": "returned"
+    },
+    {
+      "operation": "observe_hands",
+      "result": "returned"
+    },
+    {
+      "operation": "send",
+      "outcome": "accepted",
+      "reason": "",
+      "result": "returned",
+      "target_id": "left_arm"
+    },
+    {
+      "operation": "send",
+      "outcome": "accepted",
+      "reason": "",
+      "result": "returned",
+      "target_id": "right_arm"
+    },
+    {
+      "operation": "send_hand",
+      "outcome": "accepted",
+      "reason": "",
+      "result": "returned",
+      "target_id": "left_arm"
+    },
+    {
+      "operation": "send_hand",
+      "outcome": "accepted",
+      "reason": "",
+      "result": "returned",
+      "target_id": "right_arm"
+    },
+    {
+      "dt_ns": 20000000,
+      "operation": "advance",
+      "result": "returned"
+    },
+    {
+      "operation": "observe",
+      "result": "returned"
+    },
+    {
+      "operation": "observe_hands",
+      "result": "returned"
+    },
+    {
+      "operation": "observe",
+      "result": "returned"
+    },
+    {
+      "operation": "observe_hands",
+      "result": "returned"
+    },
+    {
+      "operation": "send",
+      "outcome": "accepted",
+      "reason": "",
+      "result": "returned",
+      "target_id": "left_arm"
+    },
+    {
+      "operation": "send",
+      "outcome": "accepted",
+      "reason": "",
+      "result": "returned",
+      "target_id": "right_arm"
+    },
+    {
+      "operation": "send_hand",
+      "outcome": "accepted",
+      "reason": "",
+      "result": "returned",
+      "target_id": "left_arm"
+    },
+    {
+      "operation": "send_hand",
+      "outcome": "accepted",
+      "reason": "",
+      "result": "returned",
+      "target_id": "right_arm"
+    },
+    {
+      "dt_ns": 20000000,
+      "operation": "advance",
+      "result": "returned"
+    },
+    {
+      "operation": "observe",
+      "result": "returned"
+    },
+    {
+      "operation": "observe_hands",
+      "result": "returned"
+    },
+    {
+      "operation": "hold",
+      "reason": "tracking_position_error",
+      "result": "returned",
+      "target_ids": [
+        "left_arm"
+      ]
+    },
+    {
+      "operation": "observe",
+      "result": "returned"
+    },
+    {
+      "operation": "observe_hands",
+      "result": "returned"
+    },
+    {
+      "operation": "send",
+      "outcome": "accepted",
+      "reason": "",
+      "result": "returned",
+      "target_id": "right_arm"
+    },
+    {
+      "operation": "send_hand",
+      "outcome": "rejected",
+      "reason": "target_held:tracking_position_error",
+      "result": "returned",
+      "target_id": "left_arm"
+    },
+    {
+      "operation": "send_hand",
+      "outcome": "accepted",
+      "reason": "",
+      "result": "returned",
+      "target_id": "right_arm"
+    },
+    {
+      "dt_ns": 20000000,
+      "operation": "advance",
+      "result": "returned"
+    },
+    {
+      "operation": "observe",
+      "result": "returned"
+    },
+    {
+      "operation": "observe_hands",
+      "result": "returned"
+    },
+    {
+      "operation": "hold",
+      "reason": "tracking_position_error",
+      "result": "returned",
+      "target_ids": [
+        "right_arm"
+      ]
+    },
+    {
+      "operation": "observe",
+      "result": "returned"
+    },
+    {
+      "operation": "observe_hands",
+      "result": "returned"
+    },
+    {
+      "operation": "prepare",
+      "result": "returned",
+      "target_ids": [
+        "left_arm"
+      ]
+    },
+    {
+      "operation": "send",
+      "outcome": "accepted",
+      "reason": "",
+      "result": "returned",
+      "target_id": "left_arm"
+    },
+    {
+      "operation": "send_hand",
+      "outcome": "accepted",
+      "reason": "",
+      "result": "returned",
+      "target_id": "left_arm"
+    },
+    {
+      "operation": "send_hand",
+      "outcome": "rejected",
+      "reason": "target_held:tracking_position_error",
+      "result": "returned",
+      "target_id": "right_arm"
+    },
+    {
+      "dt_ns": 20000000,
+      "operation": "advance",
+      "result": "returned"
+    },
+    {
+      "operation": "observe",
+      "result": "returned"
+    },
+    {
+      "operation": "observe_hands",
+      "result": "returned"
+    },
+    {
+      "operation": "observe",
+      "result": "returned"
+    },
+    {
+      "operation": "observe_hands",
+      "result": "returned"
+    },
+    {
+      "operation": "send",
+      "outcome": "accepted",
+      "reason": "",
+      "result": "returned",
+      "target_id": "left_arm"
+    },
+    {
+      "operation": "send_hand",
+      "outcome": "accepted",
+      "reason": "",
+      "result": "returned",
+      "target_id": "left_arm"
+    },
+    {
+      "operation": "send_hand",
+      "outcome": "rejected",
+      "reason": "target_held:tracking_position_error",
+      "result": "returned",
+      "target_id": "right_arm"
+    },
+    {
+      "dt_ns": 20000000,
+      "operation": "advance",
+      "result": "returned"
+    },
+    {
+      "operation": "observe",
+      "result": "returned"
+    },
+    {
+      "operation": "observe_hands",
+      "result": "returned"
+    },
+    {
+      "operation": "hold",
+      "reason": "tracking_position_error",
+      "result": "returned",
+      "target_ids": [
+        "left_arm"
+      ]
+    },
+    {
+      "operation": "stop",
+      "result": "returned"
+    },
+    {
+      "operation": "disconnect",
+      "result": "returned"
+    }
+  ],
+  "schema_version": 1
+}

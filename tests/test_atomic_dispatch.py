@@ -1,0 +1,672 @@
+"""Regression tests for all-candidates-before-write arm dispatch."""
+
+from __future__ import annotations
+
+import copy
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+
+from body_integration_toolkit.backends.mock import MockBackend
+from body_integration_toolkit.contracts import ArmCommand, Pose, SendResult
+from body_integration_toolkit.runtime import (
+    ControlEpisode,
+    backend_lifecycle,
+    raise_if_control_fault,
+)
+from body_integration_toolkit.scenario import Experiment, frames
+
+ROOT = Path(__file__).resolve().parents[1]
+DUAL = ROOT / "configs/experiments/dual_xarm7_demo.yaml"
+
+
+def one_tick_experiment() -> tuple[Experiment, dict]:
+    ex = Experiment.load(DUAL)
+    episode = copy.deepcopy(ex.episodes[0])
+    episode.update(
+        id="atomic_dispatch", active_targets=list(ex.arm_ids), weights={"A": 1}
+    )
+    episode.pop("weight_changes", None)
+    episode.pop("events", None)
+    ex.config["ticks_per_episode"] = 3
+    ex.config["episodes"] = [episode]
+    ex.validate()
+    return ex, episode
+
+
+def test_control_collects_every_arm_candidate_before_arm_or_hand_writes():
+    events: list[tuple[str, str]] = []
+
+    class OrderingMock(MockBackend):
+        def send(self, target_id: str, target: Pose) -> SendResult:
+            events.append(("arm_write", target_id))
+            return super().send(target_id, target)
+
+        def send_hand(self, target_id: str, command):
+            events.append(("hand_write", target_id))
+            return super().send_hand(target_id, command)
+
+    ex, episode = one_tick_experiment()
+    body = OrderingMock(ex.body.arms, clock_id=ex.session_clock_id, clock_epoch=0)
+    trial = ControlEpisode(
+        ex,
+        dict(ex.control_parameters),
+        clock_id=ex.session_clock_id,
+        clock_epoch=0,
+        decision_observer=lambda _frame, arm, _decision: events.append(
+            ("decision", arm)
+        ),
+    )
+    frame = next(frames(ex, episode))
+    with backend_lifecycle(body) as active:
+        active.enable()
+        record = trial.step(frame, active)
+
+    assert record["control_fault"] is None
+    decisions = [index for index, event in enumerate(events) if event[0] == "decision"]
+    arm_writes = [
+        index for index, event in enumerate(events) if event[0] == "arm_write"
+    ]
+    hand_writes = [
+        index for index, event in enumerate(events) if event[0] == "hand_write"
+    ]
+    assert len(decisions) == len(arm_writes) == len(hand_writes) == 2
+    assert max(decisions) < min(arm_writes)
+    assert max(arm_writes) < min(hand_writes)
+
+
+class ContractBatchInspector:
+    """Conditional test double for the batch-inspector boundary, not geometry."""
+
+    def __init__(self, rejected: dict[str, str] | None = None) -> None:
+        self.rejected = rejected or {}
+        self.calls: list[tuple[set[str], Any]] = []
+
+    def __call__(self, mirror, targets, safety_config):
+        self.calls.append((set(targets), safety_config))
+        arms = {}
+        for arm_id in targets:
+            reason = self.rejected.get(arm_id, "")
+            joints = ()
+            if not reason:
+                joints = tuple(
+                    float(value) for value in mirror.data.qpos[mirror.arms[arm_id].qpos]
+                )
+            arms[arm_id] = {
+                "joint_positions": joints,
+                "reason": reason,
+                "evidence": {"contract_target": arm_id},
+            }
+        clear = not any(item["reason"] for item in arms.values())
+        return {
+            "status": "clear" if clear else "rejected",
+            "reason": "" if clear else "contract_batch_rejection",
+            "evidence": {
+                "contract_double": True,
+                "inspected_targets": sorted(targets),
+                "safety_config": safety_config,
+            },
+            "arms": arms,
+        }
+
+
+def _current_tcp_commands(backend, offset_m: float = 0.01) -> tuple[ArmCommand, ...]:
+    commands = []
+    for index, (arm_id, state) in enumerate(sorted(backend.observe().items()), start=1):
+        x, y, z = state.pose.position
+        target = Pose((x + offset_m, y, z), state.pose.quaternion_xyzw)
+        commands.append(ArmCommand(arm_id, target, index))
+    return tuple(commands)
+
+
+@pytest.mark.parametrize(
+    ("backend_kind", "exit_code"), [("mock", 17), ("mujoco", None)]
+)
+@pytest.mark.parametrize("boundary", ["direct", "arrow"])
+def test_batch_write_preserves_system_exit_and_skips_later_arm(
+    monkeypatch, backend_kind, exit_code, boundary
+):
+    ex, episode = one_tick_experiment()
+    clock_id = ex.session_clock_id
+    attempts = []
+
+    def interrupted_write(*args):
+        attempts.append(args[0])
+        raise SystemExit(exit_code)
+
+    if backend_kind == "mock":
+        backend = MockBackend(ex.body.arms, clock_id=clock_id, clock_epoch=0)
+        monkeypatch.setattr(backend, "send", interrupted_write)
+    else:
+        pytest.importorskip("mujoco")
+        from body_integration_toolkit.backends.sim.mujoco import MujocoBackend
+        from tests.xarm_fixtures import XARM7_ASSETS
+
+        backend = MujocoBackend(
+            ex.body.arms,
+            XARM7_ASSETS,
+            batch_inspector=ContractBatchInspector(),
+            batch_safety_config={"gripper_motion_model": "full_travel_envelope"},
+            clock_id=clock_id,
+            clock_epoch=0,
+        )
+        monkeypatch.setattr(backend, "_write_arm_batch", interrupted_write)
+
+    trial = ControlEpisode(
+        ex, dict(ex.control_parameters), clock_id=clock_id, clock_epoch=0
+    )
+    with backend_lifecycle(backend):
+        backend.enable()
+        record = trial.step(next(frames(ex, episode)), backend)
+        if boundary == "arrow":
+            pytest.importorskip("pyarrow")
+            from body_integration_toolkit.transport import (
+                arrow_packet,
+                decode_arrow_packet,
+            )
+
+            record = decode_arrow_packet(
+                arrow_packet({"message_type": "session_record", **record})
+            )
+        with pytest.raises(SystemExit) as error:
+            raise_if_control_fault(record)
+
+    assert error.value.code == exit_code
+    left = record["targets"]["left_arm"]["command_result"]
+    right = record["targets"]["right_arm"]["command_result"]
+    assert left["outcome"] == "unknown" and left["attempted"]
+    assert left["exception"]["system_exit_code"] == exit_code
+    assert right["outcome"] == "not_sent" and not right["attempted"]
+    assert len(attempts) == 1
+
+
+def test_mujoco_batch_rejection_mutates_no_ctrl_or_marker():
+    pytest.importorskip("mujoco")
+    from body_integration_toolkit.backends.sim.mujoco import MujocoBackend
+    from tests.xarm_fixtures import XARM7_ASSETS, dual_xarm7_arms
+
+    inspector = ContractBatchInspector({"right_arm": "contract_collision"})
+    sim = MujocoBackend(
+        dual_xarm7_arms(),
+        XARM7_ASSETS,
+        batch_inspector=inspector,
+        batch_safety_config={
+            "contract": "test",
+            "gripper_motion_model": "full_travel_envelope",
+        },
+    )
+    sim.connect()
+    sim.prepare()
+    sim.enable()
+    commands = _current_tcp_commands(sim)
+    ctrl = sim.data.ctrl.copy()
+    mocap_pos = sim.data.mocap_pos.copy()
+    mocap_quat = sim.data.mocap_quat.copy()
+
+    batch = sim.send_batch(commands)
+
+    assert not batch.write_authorized
+    assert len(inspector.calls) == 1
+    assert inspector.calls[0] == (
+        {"left_arm", "right_arm"},
+        {"contract": "test", "gripper_motion_model": "full_travel_envelope"},
+    )
+    assert [result.outcome for result in batch.results] == ["rejected", "rejected"]
+    assert all(result.send_result is not None for result in batch.results)
+    for result in batch.results:
+        assert result.send_result is not None
+        assert result.send_result.accepted_target is None
+    np.testing.assert_array_equal(sim.data.ctrl, ctrl)
+    np.testing.assert_array_equal(sim.data.mocap_pos, mocap_pos)
+    np.testing.assert_array_equal(sim.data.mocap_quat, mocap_quat)
+    sim.close()
+
+
+def test_mujoco_clear_batch_inspects_once_then_writes_both_arms():
+    pytest.importorskip("mujoco")
+    from body_integration_toolkit.backends.sim.mujoco import MujocoBackend
+    from tests.xarm_fixtures import XARM7_ASSETS, dual_xarm7_arms
+
+    inspector = ContractBatchInspector()
+    sim = MujocoBackend(
+        dual_xarm7_arms(),
+        XARM7_ASSETS,
+        batch_inspector=inspector,
+        batch_safety_config={
+            "contract": "test",
+            "gripper_motion_model": "full_travel_envelope",
+        },
+    )
+    sim.connect()
+    sim.prepare()
+    sim.enable()
+    commands = _current_tcp_commands(sim)
+    before_pos = sim.data.mocap_pos.copy()
+
+    batch = sim.send_batch(commands)
+
+    assert batch.write_authorized
+    assert len(inspector.calls) == 1
+    assert [result.outcome for result in batch.results] == ["accepted", "accepted"]
+    assert all(result.send_result is not None for result in batch.results)
+    for result in batch.results:
+        assert result.send_result is not None
+        assert len(result.send_result.sent_values) == 7
+    for command in commands:
+        arm = sim._arms[command.target_id]
+        np.testing.assert_allclose(
+            sim.data.mocap_pos[arm.marker], command.target.position
+        )
+        assert not np.allclose(sim.data.mocap_pos[arm.marker], before_pos[arm.marker])
+    sim.close()
+
+
+def test_mock_batch_preserves_partial_write_receipts_and_stops_after_unknown_write():
+    class FailingMock(MockBackend):
+        def send(self, target_id: str, target: Pose) -> SendResult:
+            if target_id == "left_arm":
+                raise RuntimeError("first write lost")
+            return super().send(target_id, target)
+
+    ex, _episode = one_tick_experiment()
+    body = FailingMock(ex.body.arms, clock_id=ex.session_clock_id, clock_epoch=0)
+    body.connect()
+    body.prepare()
+    body.enable()
+    states = body.observe()
+    commands = tuple(
+        ArmCommand(arm, states[arm].pose, index)
+        for index, arm in enumerate(("left_arm", "right_arm"), start=1)
+    )
+
+    batch = body.send_batch(commands)
+
+    by_arm = {result.target_id: result for result in batch.results}
+    assert by_arm["left_arm"].outcome == "unknown"
+    assert by_arm["left_arm"].exception is not None
+    assert by_arm["left_arm"].exception["type"] == "RuntimeError"
+    assert by_arm["right_arm"].outcome == "not_sent"
+    assert by_arm["right_arm"].reason == "batch_aborted_after_unknown_write"
+    assert by_arm["right_arm"].send_result is not None
+    assert by_arm["right_arm"].send_result.accepted_target is None
+    body.close()
+
+
+def test_runtime_batch_rejection_blocks_every_arm_and_hand_write():
+    class RejectingBatchMock(MockBackend):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.arm_writes = []
+            self.hand_writes = []
+
+        def send(self, target_id, target):
+            self.arm_writes.append(target_id)
+            return super().send(target_id, target)
+
+        def send_hand(self, target_id, command):
+            self.hand_writes.append(target_id)
+            return super().send_hand(target_id, command)
+
+        def send_batch(self, commands):
+            from body_integration_toolkit.backends.batch import rejected_arm_result
+
+            return BatchSendResult(
+                tuple(
+                    rejected_arm_result(command, "batch_test_collision")
+                    for command in commands
+                ),
+                False,
+                "batch_test_collision",
+            )
+
+    from body_integration_toolkit.contracts import BatchSendResult
+
+    ex, episode = one_tick_experiment()
+    body = RejectingBatchMock(ex.body.arms, clock_id=ex.session_clock_id, clock_epoch=0)
+    trial = ControlEpisode(
+        ex, dict(ex.control_parameters), clock_id=ex.session_clock_id, clock_epoch=0
+    )
+    frame = next(frames(ex, episode))
+    with backend_lifecycle(body) as active:
+        active.enable()
+        record = trial.step(frame, active)
+
+    assert body.arm_writes == []
+    assert body.hand_writes == []
+    assert record["control_fault"] is None
+    for target in record["targets"].values():
+        assert target["command_result"]["outcome"] == "rejected"
+        assert target["command_result"]["attempted"] is False
+        assert target["command_result"]["reason"] == "batch_test_collision"
+    for hand in record["hands"].values():
+        assert hand["command_result"]["outcome"] == "not_sent"
+        assert hand["command_result"]["attempted"] is False
+        assert hand["command_result"]["reason"] == "batch_test_collision"
+
+
+def test_send_batch_rpc_roundtrip_validates_correlation_and_preserves_receipts():
+    from body_integration_toolkit.workflow.body_server import WorkflowBodyServer
+    from body_integration_toolkit.workflow.backend_client import RemoteBodyBackend
+
+    ex, _episode = one_tick_experiment()
+    local = MockBackend(ex.body.arms, clock_id=ex.session_clock_id, clock_epoch=0)
+    server = WorkflowBodyServer(local)
+    remote = RemoteBodyBackend(
+        lambda request: server.handle(request).response,
+        request_enricher=lambda request: {
+            **request,
+            "episode_id": "atomic_dispatch",
+            "tick": 0,
+        },
+    )
+    remote.connect()
+    remote.prepare()
+    remote.enable()
+    states = remote.observe()
+    commands = []
+    for index, arm in enumerate(("left_arm", "right_arm"), start=1):
+
+        class Decision:
+            command_id = index
+
+        remote.note_decision(arm, Decision())
+        commands.append(ArmCommand(arm, states[arm].pose, index))
+
+    batch = remote.send_batch(commands)
+
+    assert batch.write_authorized
+    assert [result.outcome for result in batch.results] == ["accepted", "accepted"]
+    assert all(result.send_result is not None for result in batch.results)
+    operations = remote.operation_report()
+    assert operations[-1]["operation"] == "send_batch"
+    assert operations[-1]["ok"] is True
+
+    remote.disconnect()
+    duplicate = server.handle(
+        {
+            "operation": "send_batch",
+            "request_id": 7,
+            "episode_id": "atomic_dispatch",
+            "tick": 0,
+            "commands": [
+                {
+                    "target_id": command.target_id,
+                    "target": {
+                        "position": command.target.position,
+                        "quaternion_xyzw": command.target.quaternion_xyzw,
+                    },
+                    "command_id": command.command_id,
+                }
+                for command in commands
+            ],
+        }
+    )
+    assert duplicate.response["ok"] is False
+    assert "duplicate logical body operation" in duplicate.response["error"]["message"]
+
+
+def test_xarm_batch_preparation_fails_closed_when_the_inspector_is_missing():
+    pytest.importorskip("mujoco")
+    from body_integration_toolkit.backends.sim.mujoco import MujocoBackend
+    from body_integration_toolkit.backends.xarm_batch import prepare_xarm_batch
+    from tests.xarm_fixtures import (
+        XARM7_ASSETS,
+        XARM7_GRIPPER,
+        dual_xarm7_arms,
+        dual_xarm7_safety,
+    )
+
+    safety = dual_xarm7_safety()
+    sim = MujocoBackend(
+        dual_xarm7_arms(gripper=XARM7_GRIPPER),
+        XARM7_ASSETS,
+        batch_safety_config=safety,
+    )
+    sim.connect()
+    sim.prepare()
+    sim.enable()
+    command = _current_tcp_commands(sim)[0]
+    ctrl = sim.data.ctrl.copy()
+
+    preparation = prepare_xarm_batch((command,), sim._safety_mirror, None, safety)
+
+    assert not preparation.write_authorized
+    assert preparation.rejections[0].outcome == "rejected"
+    assert preparation.rejections[0].reason == "batch_geometry_unavailable"
+    assert preparation.rejections[0].attempted is False
+    np.testing.assert_array_equal(sim.data.ctrl, ctrl)
+    sim.close()
+
+
+def test_hand_only_full_envelope_inspects_stationary_arms_once_with_real_geometry():
+    pytest.importorskip("mujoco")
+    from body_integration_toolkit.backends.sim.mujoco import MujocoBackend
+    from body_integration_toolkit.backends.xarm_model import inspect_xarm_batch
+    from body_integration_toolkit.bodies.hand import trigger_input
+    from tests.xarm_fixtures import (
+        XARM7_ASSETS,
+        XARM7_GRIPPER,
+        dual_xarm7_arms,
+        dual_xarm7_safety,
+    )
+
+    safety = dual_xarm7_safety()
+    calls = []
+
+    def counting_inspector(mirror, targets, safety_config):
+        calls.append((dict(targets), safety_config))
+        return inspect_xarm_batch(mirror, targets, safety_config)
+
+    sim = MujocoBackend(
+        dual_xarm7_arms(gripper=XARM7_GRIPPER),
+        XARM7_ASSETS,
+        batch_inspector=counting_inspector,
+        batch_safety_config=safety,
+    )
+    sim.connect()
+    sim.prepare()
+    sim.enable()
+    before = sim.observe()
+    arm_ctrl = {
+        arm_id: sim.data.ctrl[binding.actuators].copy()
+        for arm_id, binding in sim._arms.items()
+    }
+
+    result = sim.send_hand("left_arm", trigger_input(0.45))
+
+    assert result.accepted_command is not None
+    assert len(calls) == 1
+    targets, passed_safety = calls[0]
+    assert passed_safety is safety
+    assert set(targets) == {"left_arm", "right_arm"}
+    for arm_id, target in targets.items():
+        assert target == before[arm_id].pose
+    for arm_id, ctrl in arm_ctrl.items():
+        np.testing.assert_array_equal(sim.data.ctrl[sim._arms[arm_id].actuators], ctrl)
+    sim.close()
+
+
+def test_fixed_hand_snapshot_rejects_new_motion_and_in_flight_hand():
+    pytest.importorskip("mujoco")
+    from body_integration_toolkit.backends.sim.mujoco import MujocoBackend
+    from body_integration_toolkit.bodies.hand import trigger_input
+    from tests.xarm_fixtures import XARM7_ASSETS, XARM7_GRIPPER, dual_xarm7_arms
+
+    inspector = ContractBatchInspector()
+    safety = {"gripper_motion_model": "fixed_at_snapshot"}
+    sim = MujocoBackend(
+        dual_xarm7_arms(gripper=XARM7_GRIPPER),
+        XARM7_ASSETS,
+        batch_inspector=inspector,
+        batch_safety_config=safety,
+    )
+    sim.connect()
+    sim.prepare()
+    sim.enable()
+    moving = sim.send_hand("left_arm", trigger_input(0.2))
+    assert moving.accepted_command is None
+    assert moving.reason == "batch_hand_motion_forbidden"
+
+    sim._batch_safety_config = {"gripper_motion_model": "full_travel_envelope"}
+    accepted = sim.send_hand("left_arm", trigger_input(0.2))
+    assert accepted.accepted_command is not None
+    sim._batch_safety_config = safety
+    command = _current_tcp_commands(sim)[0]
+    batch = sim.send_batch((command,))
+    assert not batch.write_authorized
+    assert batch.results[0].reason == "batch_hand_in_flight"
+    sim.close()
+
+
+def test_unmodeled_hand_geometry_rejects_before_writes():
+    pytest.importorskip("mujoco")
+    from body_integration_toolkit.backends.sim.mujoco import MujocoBackend
+    from tests.xarm_fixtures import XARM7_ASSETS, XARM7_GRIPPER, dual_xarm7_arms
+
+    sim = MujocoBackend(
+        dual_xarm7_arms(gripper=XARM7_GRIPPER),
+        XARM7_ASSETS,
+        batch_inspector=ContractBatchInspector(),
+        batch_safety_config={"gripper_motion_model": "unmodeled"},
+    )
+    sim.connect()
+    sim.prepare()
+    sim.enable()
+    ctrl = sim.data.ctrl.copy()
+    batch = sim.send_batch(_current_tcp_commands(sim))
+    assert not batch.write_authorized
+    assert all(
+        result.reason == "batch_hand_geometry_unmodeled" for result in batch.results
+    )
+    np.testing.assert_array_equal(sim.data.ctrl, ctrl)
+    sim.close()
+
+
+@pytest.mark.parametrize(("intent", "expected"), [("hold", False), ("close", True)])
+def test_control_passes_one_tick_hand_motion_hint_before_arm_batch(intent, expected):
+    hints = []
+
+    class HintMock(MockBackend):
+        def set_batch_hand_motion_hint(self, moving: bool) -> None:
+            hints.append(moving)
+
+    ex, episode = one_tick_experiment()
+    body = HintMock(ex.body.arms, clock_id=ex.session_clock_id, clock_epoch=0)
+    trial = ControlEpisode(
+        ex, dict(ex.control_parameters), clock_id=ex.session_clock_id, clock_epoch=0
+    )
+    frame = next(frames(ex, episode))
+    for arm_samples in frame["samples"].values():
+        arm_samples["A"]["gripper"] = {
+            "opening_fraction": 1.0,
+            "unit": "fraction_of_xarm_gripper_driver_travel",
+            "convention": "1_open_0_closed",
+            "intent": intent,
+        }
+    with backend_lifecycle(body) as active:
+        active.enable()
+        record = trial.step(frame, active)
+
+    assert record["control_fault"] is None
+    assert hints == [expected]
+
+
+def test_stationary_hand_hint_switches_full_envelope_to_fixed_snapshot_once():
+    pytest.importorskip("mujoco")
+    from body_integration_toolkit.backends.sim.mujoco import MujocoBackend
+    from tests.xarm_fixtures import XARM7_ASSETS, XARM7_GRIPPER, dual_xarm7_arms
+
+    inspector = ContractBatchInspector()
+    safety = {"gripper_motion_model": "full_travel_envelope"}
+    sim = MujocoBackend(
+        dual_xarm7_arms(gripper=XARM7_GRIPPER),
+        XARM7_ASSETS,
+        batch_inspector=inspector,
+        batch_safety_config=safety,
+    )
+    sim.connect()
+    sim.prepare()
+    sim.enable()
+
+    sim.set_batch_hand_motion_hint(False)
+    first = sim.send_batch(_current_tcp_commands(sim))
+    second = sim.send_batch(_current_tcp_commands(sim))
+
+    assert first.write_authorized and second.write_authorized
+    assert inspector.calls[0][1]["gripper_motion_model"] == "fixed_at_snapshot"
+    assert inspector.calls[1][1]["gripper_motion_model"] == "full_travel_envelope"
+    sim.close()
+
+
+@pytest.mark.parametrize("moving_hint", [True, False])
+def test_hand_motion_hint_never_weakens_unknown_or_in_flight_hand(moving_hint):
+    pytest.importorskip("mujoco")
+    from body_integration_toolkit.backends.sim.mujoco import MujocoBackend
+    from tests.xarm_fixtures import XARM7_ASSETS, XARM7_GRIPPER, dual_xarm7_arms
+
+    inspector = ContractBatchInspector()
+    sim = MujocoBackend(
+        dual_xarm7_arms(gripper=XARM7_GRIPPER),
+        XARM7_ASSETS,
+        batch_inspector=inspector,
+        batch_safety_config={"gripper_motion_model": "full_travel_envelope"},
+    )
+    sim.connect()
+    sim.prepare()
+    sim.enable()
+    if moving_hint:
+        sim.set_batch_hand_motion_hint(True)
+    else:
+        sim._hand_stationary_samples["left_arm"] = 0
+        sim.set_batch_hand_motion_hint(False)
+
+    batch = sim.send_batch(_current_tcp_commands(sim))
+
+    assert batch.write_authorized
+    assert inspector.calls[0][1]["gripper_motion_model"] == "full_travel_envelope"
+    sim.close()
+
+
+def test_bounded_gripper_requires_physics_history_and_full_replacement_before_opening():
+    pytest.importorskip("mujoco")
+    from dataclasses import replace
+
+    from body_integration_toolkit.bodies.hand import trigger_input
+    from tests.xarm_fixtures import (
+        XARM7_ASSETS,
+        XARM7_GRIPPER,
+        dual_xarm7_arms,
+        dual_xarm7_safety,
+        prepared_mujoco_backend,
+    )
+
+    safety = replace(dual_xarm7_safety(), gripper_motion_model="bounded_at_snapshot")
+    with prepared_mujoco_backend(
+        dual_xarm7_arms(gripper=XARM7_GRIPPER), XARM7_ASSETS, batch_safety_config=safety
+    ) as sim:
+
+        def submit(hint, commands):
+            sim.set_batch_hand_motion_hint(hint)
+            batch = sim.send_batch(commands)
+            assert batch.write_authorized, batch.reason
+            return batch.evidence["batch_inspection"]["batch"]["collision_model"][
+                "gripper_motion_model"
+            ]
+
+        commands = _current_tcp_commands(sim)
+        for _ in range(3):
+            sim.advance(0)
+        assert submit(False, commands) == "full_travel_envelope"
+        sim.advance(65_000_000_000)
+        commands = _current_tcp_commands(sim)
+        assert submit(False, commands) == "bounded_at_snapshot"
+        assert sim.send_hand("left_arm", trigger_input(0.2)).accepted_command is None
+        assert submit(True, commands[:1]) == "full_travel_envelope"
+        assert sim.send_hand("left_arm", trigger_input(0.2)).accepted_command is None
+        assert submit(True, commands) == "full_travel_envelope"
+        assert (
+            sim.send_hand("left_arm", trigger_input(0.2)).accepted_command is not None
+        )
+        assert submit(False, commands) == "full_travel_envelope"

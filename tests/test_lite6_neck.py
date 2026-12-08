@@ -1,0 +1,89 @@
+from math import cos, radians, sin
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+mujoco = pytest.importorskip("mujoco")
+
+ROOT = Path(__file__).resolve().parents[1]
+ASSETS = ROOT / "models" / "lite6"
+NECK_JOINTS = np.array(
+    [0.0, 0.090540047659422, 0.301090754123565, 0.0, -0.697024747218648, 0.0]
+)
+
+
+def test_fixed_neck_visuals_match_the_upstream_camera_mount_pose():
+    upstream = mujoco.MjModel.from_xml_path(str(ASSETS / "lite6.xml"))
+    moving = mujoco.MjData(upstream)
+    moving.qpos[:] = NECK_JOINTS
+    mujoco.mj_forward(upstream, moving)
+
+    fixed = mujoco.MjModel.from_xml_path(str(ASSETS / "neck_home.xml"))
+    assert (fixed.njnt, fixed.nq, fixed.nv, fixed.nu) == (0, 0, 0, 0)
+    assert not np.any(fixed.body_mass)
+    data = mujoco.MjData(fixed)
+    mujoco.mj_forward(fixed, data)
+    for link in ("link_base", *(f"link{i}" for i in range(1, 7))):
+        body = upstream.body(link).id
+        candidates = [
+            geom
+            for geom in range(upstream.ngeom)
+            if upstream.geom_bodyid[geom] == body and not upstream.geom_contype[geom]
+        ]
+        assert len(candidates) == 1
+        reference = candidates[0]
+        geom = fixed.geom(f"{link}_visual").id
+        np.testing.assert_allclose(
+            data.geom_xpos[geom], moving.geom_xpos[reference], atol=2e-8
+        )
+        np.testing.assert_allclose(
+            data.geom_xmat[geom], moving.geom_xmat[reference], atol=2e-7
+        )
+    np.testing.assert_allclose(
+        data.site("attachment_site").xpos,
+        moving.site("attachment_site").xpos,
+        atol=2e-8,
+    )
+
+
+def test_camera_mount_pose_lowers_the_flange_and_is_parallel_to_the_view():
+    upstream = mujoco.MjModel.from_xml_path(str(ASSETS / "lite6.xml"))
+    data = mujoco.MjData(upstream)
+    data.qpos[:] = NECK_JOINTS
+    mujoco.mj_forward(upstream, data)
+
+    site = upstream.site("attachment_site").id
+    position = data.site_xpos[site]
+    np.testing.assert_allclose(position, (0.2, -0.00000145283975734, 0.2), atol=2e-8)
+    pitch = radians(38)
+    view_direction = np.array((cos(pitch), 0.0, -sin(pitch)))
+    flange_axis = data.site_xmat[site].reshape(3, 3)[:, 2]
+    assert float(flange_axis @ view_direction) == pytest.approx(1.0, abs=2e-8)
+    assert position[2] + 1.346 == pytest.approx(1.546, abs=2e-8)
+
+
+def test_upstream_lite6_checksum_manifest_is_complete_and_matches():
+    entries = {}
+    for line in (ASSETS / "SHA256SUMS").read_text().splitlines():
+        digest, name = line.split(maxsplit=1)
+        entries[name] = digest
+    expected = {
+        "LICENSE",
+        "CHANGELOG.md",
+        "README.upstream.md",
+        "lite6.xml",
+        *(
+            f"assets/visual/{link}.stl"
+            for link in ("link_base", *(f"link{i}" for i in range(1, 7)))
+        ),
+        *(
+            f"assets/collision/{link}.stl"
+            for link in ("link_base", *(f"link{i}" for i in range(1, 7)))
+        ),
+    }
+    assert set(entries) == expected
+    import hashlib
+
+    for name, digest in entries.items():
+        assert hashlib.sha256((ASSETS / name).read_bytes()).hexdigest() == digest

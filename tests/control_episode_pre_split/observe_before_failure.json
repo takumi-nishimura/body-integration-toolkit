@@ -1,0 +1,325 @@
+{
+  "command_totals": {
+    "commands": 0,
+    "rejected": 0,
+    "unknown": 0
+  },
+  "control_sequence": [
+    {
+      "backend_lifecycle_state": "FAULT",
+      "control_fault": {
+        "episode_id": "pre_split_fixed",
+        "exception_type": "RuntimeError",
+        "message": "fixed observe failure 1",
+        "operation": "observe",
+        "phase": "before_decision",
+        "target_id": null,
+        "tick": 0,
+        "time_ns": 0
+      },
+      "decision_ns": 0,
+      "episode_id": "pre_split_fixed",
+      "events": [],
+      "hands": {
+        "left_arm": {
+          "command_result": {
+            "actuator_space": null,
+            "actuator_values": null,
+            "attempt_tick": 0,
+            "attempted": false,
+            "command_space": null,
+            "decision_ns": 0,
+            "exception": null,
+            "outcome": "not_sent",
+            "reason": "control_fault",
+            "sent_time_ns": null,
+            "sent_values": null,
+            "target_id": "left_arm",
+            "time_ns": 0
+          },
+          "model": "ufactory_xarm_gripper",
+          "observed_after": null,
+          "observed_before": null,
+          "requested": {
+            "convention": "1_open_0_closed",
+            "input_present": false,
+            "intent": "hold",
+            "keys": null,
+            "opening_fraction": 1.0,
+            "rate_fraction_per_s": null,
+            "source": null,
+            "unit": "fraction_of_xarm_gripper_driver_travel"
+          },
+          "target_id": "left_arm",
+          "units": {
+            "actuator": "xarm_gripper_ctrl_count",
+            "driver_position": "rad",
+            "jaw_opening": "m",
+            "opening_fraction": "fraction_of_xarm_gripper_driver_travel",
+            "pad_center_distance": "m"
+          }
+        },
+        "right_arm": {
+          "command_result": {
+            "actuator_space": null,
+            "actuator_values": null,
+            "attempt_tick": 0,
+            "attempted": false,
+            "command_space": null,
+            "decision_ns": 0,
+            "exception": null,
+            "outcome": "not_sent",
+            "reason": "control_fault",
+            "sent_time_ns": null,
+            "sent_values": null,
+            "target_id": "right_arm",
+            "time_ns": 0
+          },
+          "model": "ufactory_xarm_gripper",
+          "observed_after": null,
+          "observed_before": null,
+          "requested": {
+            "convention": "1_open_0_closed",
+            "input_present": false,
+            "intent": "hold",
+            "keys": null,
+            "opening_fraction": 1.0,
+            "rate_fraction_per_s": null,
+            "source": null,
+            "unit": "fraction_of_xarm_gripper_driver_travel"
+          },
+          "target_id": "right_arm",
+          "units": {
+            "actuator": "xarm_gripper_ctrl_count",
+            "driver_position": "rad",
+            "jaw_opening": "m",
+            "opening_fraction": "fraction_of_xarm_gripper_driver_travel",
+            "pad_center_distance": "m"
+          }
+        }
+      },
+      "raw_inputs": {
+        "left_arm": {
+          "A": {
+            "available_time_ns": 0,
+            "operator_id": "A",
+            "pose": {
+              "position": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "quaternion_xyzw": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            },
+            "sequence": 0,
+            "session_time_ns": 0,
+            "source_epoch": 0
+          }
+        },
+        "right_arm": {
+          "A": {
+            "available_time_ns": 0,
+            "operator_id": "A",
+            "pose": {
+              "position": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "quaternion_xyzw": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            },
+            "sequence": 0,
+            "session_time_ns": 0,
+            "source_epoch": 0
+          }
+        }
+      },
+      "samples": {
+        "left_arm": {
+          "A": {
+            "available_time_ns": 0,
+            "operator_id": "A",
+            "pose": {
+              "position": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "quaternion_xyzw": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            },
+            "sequence": 0,
+            "session_time_ns": 0,
+            "source_epoch": 0
+          }
+        },
+        "right_arm": {
+          "A": {
+            "available_time_ns": 0,
+            "operator_id": "A",
+            "pose": {
+              "position": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "quaternion_xyzw": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            },
+            "sequence": 0,
+            "session_time_ns": 0,
+            "source_epoch": 0
+          }
+        }
+      },
+      "targets": {
+        "left_arm": {
+          "after": null,
+          "after_time_ns": null,
+          "available_time_ns": null,
+          "clock_id": null,
+          "command": null,
+          "command_result": {
+            "accepted_target": null,
+            "attempt_tick": 0,
+            "attempted": false,
+            "command_id": null,
+            "command_space": null,
+            "decision_ns": 0,
+            "exception": null,
+            "outcome": "not_sent",
+            "reason": "backend_observe_failed",
+            "sent_time_ns": null,
+            "sent_values": null,
+            "target_id": "left_arm",
+            "time_ns": 0
+          },
+          "decision": null,
+          "lifecycle": {
+            "controller_hold_before": "",
+            "hold_reason": "",
+            "rearm": "not_attempted",
+            "rearm_requested": false,
+            "state_after": "RUNNING",
+            "state_before": "RUNNING"
+          },
+          "observed": null,
+          "observed_time_ns": null,
+          "tracking": {
+            "fresh": false,
+            "reason": "backend_observe_failed",
+            "status": "missing"
+          }
+        },
+        "right_arm": {
+          "after": null,
+          "after_time_ns": null,
+          "available_time_ns": null,
+          "clock_id": null,
+          "command": null,
+          "command_result": {
+            "accepted_target": null,
+            "attempt_tick": 0,
+            "attempted": false,
+            "command_id": null,
+            "command_space": null,
+            "decision_ns": 0,
+            "exception": null,
+            "outcome": "not_sent",
+            "reason": "backend_observe_failed",
+            "sent_time_ns": null,
+            "sent_values": null,
+            "target_id": "right_arm",
+            "time_ns": 0
+          },
+          "decision": null,
+          "lifecycle": {
+            "controller_hold_before": "",
+            "hold_reason": "",
+            "rearm": "not_attempted",
+            "rearm_requested": false,
+            "state_after": "RUNNING",
+            "state_before": "RUNNING"
+          },
+          "observed": null,
+          "observed_time_ns": null,
+          "tracking": {
+            "fresh": false,
+            "reason": "backend_observe_failed",
+            "status": "missing"
+          }
+        }
+      },
+      "tick": 0,
+      "time_ns": 0,
+      "type": "tick",
+      "weights": {
+        "left_arm": {
+          "A": 1.0
+        },
+        "right_arm": {
+          "A": 1.0
+        }
+      }
+    }
+  ],
+  "episode_outcome": {
+    "control_outcome": "completed",
+    "hold_ticks": 0,
+    "rejected_commands": 0,
+    "unknown_commands": 0
+  },
+  "operations": [
+    {
+      "operation": "connect",
+      "result": "returned"
+    },
+    {
+      "operation": "prepare",
+      "result": "returned",
+      "target_ids": null
+    },
+    {
+      "operation": "enable",
+      "result": "returned",
+      "target_ids": null
+    },
+    {
+      "exception_type": "RuntimeError",
+      "operation": "observe",
+      "result": "exception"
+    },
+    {
+      "operation": "fault",
+      "reason": "observe: fixed observe failure 1",
+      "result": "returned"
+    },
+    {
+      "operation": "stop",
+      "result": "returned"
+    },
+    {
+      "operation": "disconnect",
+      "result": "returned"
+    }
+  ],
+  "schema_version": 1
+}
