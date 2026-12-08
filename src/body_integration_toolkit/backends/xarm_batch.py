@@ -8,9 +8,53 @@ import importlib
 from typing import Any
 
 import numpy as np
+from scipy.spatial.transform import Rotation, Slerp
 
-from ..contracts import ArmCommand, ArmCommandResult
+from ..contracts import ArmCommand, ArmCommandResult, Pose
 from .batch import rejected_arm_result
+
+# Rejection reasons caused by the swept-path clearance, where executing a
+# shorter prefix of the same motion can still certify. Configuration, inverse
+# kinematics, or geometry-contract failures are never scaled: shortening the
+# motion does not repair them.
+_SCALABLE_REASONS = frozenset(
+    {
+        "path_clearance_violation",
+        "sweep_uncertainty_unresolved",
+        "configuration_check_budget_exhausted",
+    }
+)
+# Bisection iterations for the largest certifiable motion fraction. Five
+# iterations resolve the fraction to 1/32 of the commanded displacement; every
+# candidate is verified by a full certification, so correctness never depends
+# on the search, only the fraction's optimality does.
+_SCALING_ITERATIONS = 5
+
+
+def _current_tcp_pose(mirror, arm_id: str) -> Pose:
+    """Read one arm's TCP pose straight from the synchronized mirror state."""
+    arm = mirror.arms[arm_id]
+    position = mirror.data.site_xpos[arm.tcp]
+    rotation = Rotation.from_matrix(mirror.data.site_xmat[arm.tcp].reshape(3, 3))
+    px, py, pz = (float(v) for v in position)
+    qx, qy, qz, qw = (float(v) for v in rotation.as_quat())
+    return Pose((px, py, pz), (qx, qy, qz, qw))
+
+
+def _scaled_pose(origin: Pose, target: Pose, fraction: float) -> Pose:
+    """Interpolate between two TCP poses in Cartesian space and rotation."""
+    p0 = np.asarray(origin.position, dtype=float)
+    p1 = np.asarray(target.position, dtype=float)
+    sx, sy, sz = (float(v) for v in p0 + fraction * (p1 - p0))
+    position = (sx, sy, sz)
+    q0 = np.asarray(origin.quaternion_xyzw, dtype=float)
+    q1 = np.asarray(target.quaternion_xyzw, dtype=float)
+    if float(np.dot(q0, q1)) < 0.0:
+        q1 = -q1
+    rotations = Rotation.from_quat(np.stack([q0, q1]))
+    slerp = Slerp([0.0, 1.0], rotations)
+    qx, qy, qz, qw = (float(v) for v in slerp([fraction]).as_quat()[0])
+    return Pose(position, (qx, qy, qz, qw))
 
 
 @dataclass
@@ -39,6 +83,7 @@ class XArmBatchPreparation:
     evidence: dict[str, Any]
     joints: dict[str, tuple[float, ...]]
     rejections: tuple[ArmCommandResult, ...]
+    executed_targets: Mapping[str, Any] | None = None
 
 
 def gripper_motion_model(safety_config) -> str:
@@ -156,6 +201,53 @@ def prepare_xarm_batch(
             },
         )
 
+    scaling: dict[str, Any] | None = None
+    if _field(raw, "reason", "") in _SCALABLE_REASONS:
+        # The full motion failed its clearance certificate. Execute the largest
+        # certifiable prefix instead of discarding the whole command: every
+        # candidate fraction is verified by a complete inspection, so the
+        # executed motion is always certified, never approximate.
+        currents = {arm_id: _current_tcp_pose(mirror, arm_id) for arm_id in targets}
+        original_evidence = dict(_field(raw, "evidence", {}) or {})
+        original_reason = _field(raw, "reason", "")
+        low, high = 0.0, 1.0
+        fraction = 0.0
+        scaled_raw = None
+        for _ in range(_SCALING_ITERATIONS):
+            mid = 0.5 * (low + high)
+            scaled_targets = {
+                arm_id: _scaled_pose(currents[arm_id], targets[arm_id], mid)
+                for arm_id in targets
+            }
+            try:
+                candidate = inspector(mirror, scaled_targets, safety_config)
+            except Exception:  # noqa: BLE001 - an erroring candidate fails closed.
+                high = mid
+                continue
+            candidate_clear = _field(candidate, "status") == "clear" and not (
+                _field(candidate, "reason", "") or ""
+            )
+            if candidate_clear:
+                arms = _field(candidate, "arms") or {}
+                candidate_clear = not any(
+                    (_field(entry, "reason", "") or "") for entry in arms.values()
+                )
+            if candidate_clear:
+                fraction = mid
+                scaled_raw = candidate
+                low = mid
+            else:
+                high = mid
+        scaling = {
+            "original_reason": original_reason,
+            "original_evidence": original_evidence,
+            "fraction": fraction,
+            "iterations": _SCALING_ITERATIONS,
+            "search": "bisection_tcp_interpolation",
+        }
+        if scaled_raw is not None:
+            raw = scaled_raw
+
     try:
         status = _field(raw, "status")
         batch_reason = _field(raw, "reason", "") or ""
@@ -196,6 +288,8 @@ def prepare_xarm_batch(
         "batch_status": status,
         "arms": arm_evidence,
     }
+    if scaling is not None:
+        evidence["motion_scaling"] = scaling
     clear = status == "clear" and not batch_reason and not any(reasons.values())
     if clear:
         for arm_id, values in joints.items():
@@ -211,7 +305,16 @@ def prepare_xarm_batch(
                         },
                     },
                 )
-        return XArmBatchPreparation(True, "", evidence, joints, ())
+        executed = None
+        if scaling is not None:
+            scaling_fraction = float(scaling["fraction"])
+            executed = {
+                arm_id: _scaled_pose(
+                    currents[arm_id], targets[arm_id], scaling_fraction
+                )
+                for arm_id in targets
+            }
+        return XArmBatchPreparation(True, "", evidence, joints, (), executed)
 
     reason = batch_reason or ("" if status == "clear" else status) or "batch_rejected"
     rejections = []

@@ -505,16 +505,22 @@ class MujocoBackend:
             ):
                 return None
             goals[command.target_id] = tuple(self._ik.qpos[arm.qpos])
+        if self._rollout_validated(goals):
+            return goals
+        return None
+
+    def _rollout_validated(self, goals) -> bool:
+        """Check one joint-goal set's arrival and finger drift on a rollout."""
         controls = self._controls_for_joints(goals)
         if controls is None:
-            return None
+            return False
         mj.mj_copyData(self._ik, self.model, self.data)
         for name, ctrl in controls.items():
             self._ik.ctrl[self._arms[name].actuators] = ctrl
         duration = self._predict_arm_arrival_ns(
             goals, self._bounded_window_ns, check_fingers=True
         )
-        return goals if duration is not None else None
+        return duration is not None
 
     def _hand_batch_rejection_reason(self) -> str:
         if not self._hands:
@@ -784,11 +790,17 @@ class MujocoBackend:
             and preparation.write_authorized
             and preparation.joints != candidate
         ):
-            # A custom inspector can solve a different IK branch.
-            batch_safety_config = self._config_for_model("full_travel_envelope")
-            preparation = prepare_xarm_batch(
-                items, self._safety_mirror, self._batch_inspector, batch_safety_config
-            )
+            # Motion scaling or a custom inspector can produce joints that differ
+            # from the candidate. The certified write is still bounded-eligible if
+            # the rollout validates the joints actually being written.
+            if not self._rollout_validated(preparation.joints):
+                batch_safety_config = self._config_for_model("full_travel_envelope")
+                preparation = prepare_xarm_batch(
+                    items,
+                    self._safety_mirror,
+                    self._batch_inspector,
+                    batch_safety_config,
+                )
         if not preparation.write_authorized:
             return BatchSendResult(
                 preparation.rejections,
@@ -817,8 +829,13 @@ class MujocoBackend:
             binding = self._arms[command.target_id]
             ctrl = controls[command.target_id]
             evidence = {"batch_inspection": preparation.evidence}
+            executed_target = command.target
+            if preparation.executed_targets is not None:
+                executed_target = preparation.executed_targets.get(
+                    command.target_id, command.target
+                )
             try:
-                self._write_arm_batch(binding, command.target, ctrl)
+                self._write_arm_batch(binding, executed_target, ctrl)
             except BaseException as exc:  # noqa: BLE001
                 if (
                     gripper_motion_model(batch_safety_config) == "bounded_at_snapshot"

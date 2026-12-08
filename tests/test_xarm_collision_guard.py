@@ -466,22 +466,32 @@ def test_sim_and_real_backends_report_the_same_target_guard_outcomes():
     }
 
     outcomes = {}
+    scaling_fractions = {}
     for label, target in targets.items():
         sim_result = sim.send("left_arm", target)
         real_result = real.send("left_arm", target)
         outcomes[label] = (sim_result.reason, real_result.reason)
         assert real_result.reason == sim_result.reason
+        scaling = sim_result.evidence.get("batch_inspection", {}).get(
+            "motion_scaling"
+        )
+        if scaling is not None:
+            scaling_fractions[label] = scaling["fraction"]
 
     assert sim._safety_mirror._safety_geometry is sim_geometry
     assert real._mirror._safety_geometry is real_geometry
+    # The collision outcome is no longer a hard rejection: both backends execute
+    # the largest certifiable prefix of the motion and report it as clear.
     assert outcomes == {
         "clear": ("", ""),
-        "arm_arm_collision": ("path_clearance_violation", "path_clearance_violation"),
+        "arm_arm_collision": ("", ""),
         "arm_frame_collision": (
             "tcp_outside_workspace_bounds",
             "tcp_outside_workspace_bounds",
         ),
     }
+    fraction = scaling_fractions["arm_arm_collision"]
+    assert 0.0 < fraction < 1.0
     sim.close()
     real.close()
 

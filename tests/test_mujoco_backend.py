@@ -163,7 +163,7 @@ def test_initial_joint_range_checked_against_the_robot():
         MujocoBackend([Arm(first.id, first.mount, invalid)], ASSETS)
 
 
-def test_reachable_endpoint_below_floor_is_rejected():
+def test_reachable_endpoint_below_floor_executes_largest_certifiable_prefix():
     first = ARMS[0]
     low_mount = Pose((0, 0.23, 0.25), first.mount.quaternion_xyzw)
     sim = MujocoBackend(
@@ -178,18 +178,28 @@ def test_reachable_endpoint_below_floor_is_rejected():
     x, y, z = start.position
     assert sim.data.ncon == 0
     result = sim.send("solo", Pose((x, y, z - 0.12), start.quaternion_xyzw))
-    assert result.accepted_target is None
-    assert result.reason == "path_clearance_violation"
-    guard = result.evidence["collision_guard"]
-    prediction = guard["prediction"]
-    assert prediction["batch_status"] == "reject"
-    pair = prediction["batch"]["collision_pair"]
+    # The full motion hits the floor, but instead of freezing the arm executes
+    # the largest certifiable prefix of the commanded motion.
+    assert result.accepted_target is not None
+    assert result.reason == ""
+    prediction = result.evidence["batch_inspection"]
+    assert prediction["batch_status"] == "clear"
+    scaling = prediction["motion_scaling"]
+    assert scaling["original_reason"] == "path_clearance_violation"
+    assert 0.0 < scaling["fraction"] < 1.0
+    pair = scaling["original_evidence"]["collision_pair"]
     assert pair["kind"] == "arm_environment"
     assert pair["arm1"] == "solo"
     assert pair["geom2"] == "floor"
     assert pair["distance_m"] < 0.0
-    assert prediction["arms"]["solo"]["ik"] == {"converged": True}
-    assert sim.observe()["solo"].pose == start
+    sim.advance(4_000_000_000)
+    end = sim.observe()["solo"].pose
+    # The executed fraction of the 12 cm descent is respected and the arm never
+    # reaches the penetrating endpoint.
+    descended = z - end.position[2]
+    assert 0.0 < descended < 0.12
+    assert abs(descended - 0.12 * scaling["fraction"]) < 0.02
+    assert sim.data.ncon == 0
     sim.close()
 
 
