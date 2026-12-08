@@ -1,0 +1,16 @@
+{
+  "format": "finite-keyboard-script/1",
+  "start": {"key": "N", "pressed": true},
+  "events": [
+    {"at": 4, "key": "W", "pressed": true},
+    {"at": 4, "key": "O", "pressed": true},
+    {"at": 20, "key": "W", "pressed": false},
+    {"at": 20, "key": "O", "pressed": false},
+    {"at": 24, "key": "F", "pressed": true},
+    {"at": 24, "key": "H", "pressed": true},
+    {"at": 40, "key": "F", "pressed": false},
+    {"at": 40, "key": "H", "pressed": false},
+    {"at": 44, "key": "ENTER", "pressed": true},
+    {"at": 48, "key": "N", "pressed": true}
+  ]
+}

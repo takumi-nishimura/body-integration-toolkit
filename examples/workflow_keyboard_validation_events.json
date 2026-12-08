@@ -1,0 +1,13 @@
+[
+  {"at": 40, "key": "N", "pressed": true},
+  {"at": 60, "key": "W", "pressed": true},
+  {"at": 60, "key": "O", "pressed": true},
+  {"at": 160, "key": "W", "pressed": false},
+  {"at": 160, "key": "O", "pressed": false},
+  {"at": 180, "key": "F", "pressed": true},
+  {"at": 180, "key": "H", "pressed": true},
+  {"at": 220, "key": "F", "pressed": false},
+  {"at": 220, "key": "H", "pressed": false},
+  {"at": 240, "key": "ENTER", "pressed": true},
+  {"at": 280, "key": "N", "pressed": true}
+]

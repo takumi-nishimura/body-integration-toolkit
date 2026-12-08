@@ -1,0 +1,6 @@
+[
+  {"at": 4, "key": "W", "pressed": true},
+  {"at": 4, "key": "O", "pressed": true},
+  {"at": 48, "key": "W", "pressed": false},
+  {"at": 48, "key": "O", "pressed": false}
+]
