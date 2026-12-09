@@ -275,10 +275,18 @@ class WeightedFusion:
                 }.get(outcome, "send_unconfirmed")
                 # Operational boundary rejections clear the pending command
                 # without latching: the reference stays at the last accepted
-                # target and the next tick retries from fresh input.
-                if not (
-                    outcome == "rejected" and reason in RETRIABLE_REJECTION_REASONS
-                ):
+                # target and the next tick retries from fresh input. When nothing
+                # executed, anchor each input at the endpoint of the unexecutable
+                # command. This reuses the rebase baseline path rather than
+                # rewriting history: the input stream itself remains continuous,
+                # but the virtual displacement accumulated while the backend was
+                # refusing motion is no longer part of future commands.
+                if outcome == "rejected" and reason in RETRIABLE_REJECTION_REASONS:
+                    for op, endpoint in pending.endpoints.items():
+                        existing = self._rebase_baselines.get(op)
+                        if existing is None or endpoint.time_ns >= existing.time_ns:
+                            self._rebase_baselines[op] = endpoint
+                else:
                     self._hold_reason = f"{base}:{reason}" if reason else base
             else:
                 self._accepted, self._accepted_target = pending, sent_target

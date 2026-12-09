@@ -564,3 +564,26 @@ def test_unsettled_pending_command_still_trips_the_interval_watchdog():
     assert stalled.status == "HOLD"
     assert stalled.reason == "interval_too_long"
 
+
+def test_full_retriable_rejection_reanchors_input_and_reverse_responds_immediately():
+    c = controller()
+    weights = {"a": 1.0}
+    accept(c, c.propose(0, {"a": sample("a", 0, 0)}, weights, Pose()))
+
+    for tick in range(1, 6):
+        decision = c.propose(tick, {"a": sample("a", tick, tick)}, weights, None)
+        assert decision.status == "CANDIDATE"
+        assert decision.delta_position_m == pytest.approx((1.0, 0.0, 0.0))
+        assert decision.command_id is not None
+        assert c.acknowledge(
+            decision.command_id,
+            None,
+            outcome="rejected",
+            reason="path_clearance_violation",
+        )
+
+    reversal = c.propose(6, {"a": sample("a", 6, 4)}, weights, None)
+
+    assert reversal.status == "CANDIDATE"
+    assert reversal.delta_position_m == pytest.approx((-1.0, 0.0, 0.0))
+    assert reversal.limited_target == Pose((-1.0, 0.0, 0.0))
