@@ -121,6 +121,7 @@ def test_operation_feel_experiment_schema_is_strict():
         "enabled": True,
         "softening_distance_m": 0.03,
         "free_clearance_ratio": 2.5,
+        "retreat_ramp_duration_ns": 80_000_000,
     }
     validate_experiment_schema(valid)
 
@@ -130,6 +131,8 @@ def test_operation_feel_experiment_schema_is_strict():
         {"softening_distance_m": 0.0},
         {"softening_distance_m": float("nan")},
         {"free_clearance_ratio": 1.0},
+        {"retreat_ramp_duration_ns": 0},
+        {"retreat_ramp_duration_ns": 10.0},
         "always_on",
     ]
     for value in invalid_values:
@@ -161,6 +164,7 @@ def test_session_manifest_records_effective_operation_feel_config(tmp_path):
         "enabled": False,
         "softening_distance_m": 0.01,
         "free_clearance_ratio": 1.5,
+        "retreat_ramp_duration_ns": 100_000_000,
     }
 
 
@@ -169,7 +173,9 @@ def test_free_space_target_is_bit_identical_without_boundary_evidence():
     reference = pose(0.0)
     target = pose(0.004)
 
-    shaped = shaper.shape("left_arm", reference, target)
+    shaped = shaper.shape(
+        "left_arm", reference, target, time_ns=0, period_ns=10_000_000
+    )
 
     assert shaped.target is target
     assert shaped.scale == 1.0
@@ -181,7 +187,12 @@ def test_scaled_boundary_evidence_blocks_repeated_inward_motion():
     reference = pose(0.0)
     first_target = pose(0.004)
     accepted = pose(0.002)
-    assert shaper.shape("left_arm", reference, first_target).target is first_target
+    assert (
+        shaper.shape(
+            "left_arm", reference, first_target, time_ns=0, period_ns=10_000_000
+        ).target
+        is first_target
+    )
 
     shaper.observe_result(
         "left_arm",
@@ -195,7 +206,9 @@ def test_scaled_boundary_evidence_blocks_repeated_inward_motion():
     )
 
     repeated_target = pose(0.006)
-    shaped = shaper.shape("left_arm", accepted, repeated_target)
+    shaped = shaper.shape(
+        "left_arm", accepted, repeated_target, time_ns=10_000_000, period_ns=10_000_000
+    )
 
     assert shaped.scale == 0.0
     assert shaped.target == accepted
@@ -224,19 +237,77 @@ def test_retriable_rejection_blocks_inward_but_not_reverse():
         command_id=1,
     )
 
-    repeated = shaper.shape("left_arm", reference, pose(0.008))
+    repeated = shaper.shape(
+        "left_arm", reference, pose(0.008), time_ns=0, period_ns=10_000_000
+    )
     assert repeated.scale == 0.0
     assert repeated.target == reference
 
     retreat_target = pose(-0.004)
-    retreat = shaper.shape("left_arm", reference, retreat_target)
-    assert retreat.scale == 1.0
-    assert retreat.target is retreat_target
+    retreat = shaper.shape(
+        "left_arm", reference, retreat_target, time_ns=0, period_ns=10_000_000
+    )
+    assert retreat.scale == pytest.approx(0.028)
+    assert retreat.target.position[0] < reference.position[0]
     assert retreat.evidence is not None
     assert retreat.evidence["motion_class"] == "retreat"
 
 
-def test_retreat_is_unattenuated_and_reapproach_is_progressive():
+def test_timed_retreat_ramps_from_a_small_outward_step_to_full_speed():
+    shaper = OperationFeelShaper()
+    reference = pose(0.0)
+    inward = pose(0.004)
+    wall_reference = pose(0.002)
+    shaper.observe_result(
+        "left_arm",
+        reference=reference,
+        input_target=inward,
+        accepted_target=wall_reference,
+        outcome="accepted",
+        reason="",
+        evidence=scaling_evidence(),
+        command_id=1,
+    )
+
+    period_ns = 10_000_000
+    retreat_target = pose(-0.002)
+    first = shaper.shape(
+        "left_arm",
+        wall_reference,
+        retreat_target,
+        time_ns=0,
+        period_ns=period_ns,
+    )
+
+    assert first.scale == pytest.approx(0.028)
+    assert first.target.position[0] == pytest.approx(0.001888)
+    assert first.evidence is not None
+    assert first.evidence["motion_class"] == "retreat"
+    assert first.evidence["retreat_ramp"]["elapsed_ns"] == period_ns
+
+    middle = shaper.shape(
+        "left_arm",
+        wall_reference,
+        retreat_target,
+        time_ns=50_000_000,
+        period_ns=period_ns,
+    )
+    assert middle.scale == pytest.approx(0.648)
+
+    full = shaper.shape(
+        "left_arm",
+        wall_reference,
+        retreat_target,
+        time_ns=90_000_000,
+        period_ns=period_ns,
+    )
+    assert full.scale == 1.0
+    assert full.target is retreat_target
+    assert full.evidence is not None
+    assert full.evidence["retreat_ramp"]["scale"] == 1.0
+
+
+def test_completed_retreat_ramp_is_unattenuated_and_reapproach_is_progressive():
     shaper = OperationFeelShaper()
     reference = pose(0.0)
     inward = pose(0.004)
@@ -253,7 +324,16 @@ def test_retreat_is_unattenuated_and_reapproach_is_progressive():
     )
 
     retreat_target = pose(-0.002)
-    retreat = shaper.shape("left_arm", wall_reference, retreat_target)
+    shaper.shape(
+        "left_arm", wall_reference, retreat_target, time_ns=0, period_ns=10_000_000
+    )
+    retreat = shaper.shape(
+        "left_arm",
+        wall_reference,
+        retreat_target,
+        time_ns=90_000_000,
+        period_ns=10_000_000,
+    )
     assert retreat.scale == 1.0
     assert retreat.target is retreat_target
     assert retreat.evidence is not None
@@ -271,7 +351,13 @@ def test_retreat_is_unattenuated_and_reapproach_is_progressive():
     )
 
     reapproach_target = pose(0.002)
-    reapproach = shaper.shape("left_arm", retreat_target, reapproach_target)
+    reapproach = shaper.shape(
+        "left_arm",
+        retreat_target,
+        reapproach_target,
+        time_ns=10_000_000,
+        period_ns=10_000_000,
+    )
 
     assert 0.0 < reapproach.scale < 1.0
     assert reapproach.scale == pytest.approx(0.104)
@@ -302,7 +388,9 @@ def test_hardware_collision_guard_evidence_layout_is_understood():
         command_id=1,
     )
 
-    shaped = shaper.shape("left_arm", wall_reference, pose(0.006))
+    shaped = shaper.shape(
+        "left_arm", wall_reference, pose(0.006), time_ns=0, period_ns=10_000_000
+    )
     assert shaped.scale == 0.0
     assert shaped.evidence is not None
     assert shaped.evidence["constraint"]["reason"] == "ik_no_convergence"
@@ -324,7 +412,9 @@ def test_clearance_evidence_attenuates_before_contact_and_high_clearance_release
     )
 
     next_target = pose(0.008)
-    shaped = shaper.shape("left_arm", first_target, next_target)
+    shaped = shaper.shape(
+        "left_arm", first_target, next_target, time_ns=0, period_ns=10_000_000
+    )
     assert shaped.scale == pytest.approx(0.5)
     assert shaped.target.position[0] == pytest.approx(0.006)
 
@@ -339,7 +429,13 @@ def test_clearance_evidence_attenuates_before_contact_and_high_clearance_release
         command_id=2,
     )
     release_target = pose(0.010)
-    released = shaper.shape("left_arm", shaped.target, release_target)
+    released = shaper.shape(
+        "left_arm",
+        shaped.target,
+        release_target,
+        time_ns=10_000_000,
+        period_ns=10_000_000,
+    )
     assert released.target is release_target
     assert released.scale == 1.0
     assert released.evidence is None
@@ -361,7 +457,9 @@ def test_disabled_configuration_bypasses_shaping():
     )
 
     next_target = pose(0.008)
-    shaped = shaper.shape("left_arm", target, next_target)
+    shaped = shaper.shape(
+        "left_arm", target, next_target, time_ns=0, period_ns=10_000_000
+    )
     assert shaped.target is next_target
     assert shaped.scale == 1.0
     assert shaped.evidence is None
@@ -383,7 +481,9 @@ def test_workspace_bounds_attenuate_inward_but_not_retreat():
     )
 
     inward_target = pose(0.008)
-    inward = shaper.shape("left_arm", first_target, inward_target)
+    inward = shaper.shape(
+        "left_arm", first_target, inward_target, time_ns=0, period_ns=10_000_000
+    )
     assert inward.scale == pytest.approx(0.216)
     assert inward.target.position[0] == pytest.approx(0.004864)
     assert inward.evidence is not None
@@ -394,7 +494,13 @@ def test_workspace_bounds_attenuate_inward_but_not_retreat():
     assert workspace["distance_m"] == pytest.approx(0.006)
 
     retreat_target = pose(0.0)
-    retreat = shaper.shape("left_arm", first_target, retreat_target)
+    retreat = shaper.shape(
+        "left_arm",
+        first_target,
+        retreat_target,
+        time_ns=90_000_000,
+        period_ns=10_000_000,
+    )
     assert retreat.scale == 1.0
     assert retreat.target is retreat_target
     assert retreat.evidence is not None
@@ -417,7 +523,9 @@ def test_workspace_bounds_farther_than_softening_leave_free_space_unchanged():
     )
 
     next_target = pose(0.008)
-    shaped = shaper.shape("left_arm", first_target, next_target)
+    shaped = shaper.shape(
+        "left_arm", first_target, next_target, time_ns=0, period_ns=10_000_000
+    )
     assert shaped.target is next_target
     assert shaped.scale == 1.0
     assert shaped.evidence is None
@@ -440,7 +548,16 @@ def test_long_retreat_releases_contact_history():
     )
 
     retreat_target = pose(-0.018)
-    retreat = shaper.shape("left_arm", wall_reference, retreat_target)
+    shaper.shape(
+        "left_arm", wall_reference, retreat_target, time_ns=0, period_ns=10_000_000
+    )
+    retreat = shaper.shape(
+        "left_arm",
+        wall_reference,
+        retreat_target,
+        time_ns=90_000_000,
+        period_ns=10_000_000,
+    )
     assert retreat.scale == 1.0
     shaper.observe_result(
         "left_arm",
@@ -454,7 +571,13 @@ def test_long_retreat_releases_contact_history():
     )
 
     reapproach_target = pose(-0.014)
-    reapproach = shaper.shape("left_arm", retreat_target, reapproach_target)
+    reapproach = shaper.shape(
+        "left_arm",
+        retreat_target,
+        reapproach_target,
+        time_ns=10_000_000,
+        period_ns=10_000_000,
+    )
     assert reapproach.target is reapproach_target
     assert reapproach.scale == 1.0
     assert reapproach.evidence is None
@@ -489,7 +612,13 @@ def test_low_clearance_still_attenuates_after_a_full_scalar_retreat():
     )
 
     reapproach_target = pose(-0.014)
-    reapproach = shaper.shape("left_arm", retreat_target, reapproach_target)
+    reapproach = shaper.shape(
+        "left_arm",
+        retreat_target,
+        reapproach_target,
+        time_ns=10_000_000,
+        period_ns=10_000_000,
+    )
     assert reapproach.scale == pytest.approx(0.5)
     assert reapproach.evidence is not None
     assert (
@@ -678,9 +807,12 @@ def test_control_episode_shapes_inward_without_reference_windup_and_allows_retre
     assert reference_after_pressure == pytest.approx(first_scaled_x)
 
     retreat = records[3]["targets"]["left_arm"]["operation_feel"]
-    assert retreat["scale"] == 1.0
+    assert retreat["scale"] == pytest.approx(0.028)
     assert retreat["motion_class"] == "retreat"
-    assert body.written_targets[3].position[0] == pytest.approx(first_scaled_x - 0.004)
+    assert retreat["retreat_ramp"]["elapsed_ns"] == 10_000_000
+    assert body.written_targets[3].position[0] == pytest.approx(
+        first_scaled_x - 0.000112
+    )
 
     reapproach = records[4]["targets"]["left_arm"]["operation_feel"]
     assert 0.0 < reapproach["scale"] < 1.0
@@ -689,3 +821,29 @@ def test_control_episode_shapes_inward_without_reference_windup_and_allows_retre
     ][0]
     assert body.written_targets[3].position[0] < body.written_targets[4].position[0]
     assert body.written_targets[4].position[0] < candidate_x
+
+
+def test_control_episode_ramps_repeated_retreat_commands_over_control_time():
+    ex = Experiment.load(MINIMAL)
+    body = ScalingEvidenceBackend(
+        ex.body.arms, clock_id=ex.session_clock_id, clock_epoch=0
+    )
+
+    records = run_manual_episode(body, [0.0, 0.004, 0.008, 0.004, 0.002, 0.0])
+
+    retreat_scales = [
+        records[index]["targets"]["left_arm"]["operation_feel"]["scale"]
+        for index in (3, 4, 5)
+    ]
+    assert retreat_scales == pytest.approx([0.028, 0.104, 0.216])
+    retreat_steps = [
+        body.written_targets[index - 1].position[0]
+        - body.written_targets[index].position[0]
+        for index in (3, 4, 5)
+    ]
+    assert retreat_steps == pytest.approx([0.000112, 0.000208, 0.000432])
+    assert retreat_steps == sorted(retreat_steps)
+    ramp = records[5]["targets"]["left_arm"]["operation_feel"]["retreat_ramp"]
+    assert ramp["elapsed_ns"] == 30_000_000
+    assert ramp["duration_ns"] == 100_000_000
+    json.dumps(records[5]["targets"]["left_arm"]["operation_feel"], allow_nan=False)

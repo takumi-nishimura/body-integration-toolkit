@@ -1100,7 +1100,11 @@ class ControlEpisode:
             try:
                 assert decision.limited_target is not None
                 shaped = self._operation_feel.shape(
-                    arm, decision.reference, decision.limited_target
+                    arm,
+                    decision.reference,
+                    decision.limited_target,
+                    time_ns=decision.time_ns,
+                    period_ns=self._period,
                 )
             except BaseException as exc:  # noqa: BLE001
                 fault = self._declare_fault(

@@ -204,6 +204,7 @@ class OperationFeelConfig:
     enabled: bool = True
     softening_distance_m: float = 0.02
     free_clearance_ratio: float = 2.0
+    retreat_ramp_duration_ns: int = 100_000_000
 
     def __post_init__(self) -> None:
         if not isinstance(self.enabled, bool):
@@ -218,6 +219,14 @@ class OperationFeelConfig:
             raise ValueError(
                 "operation_feel free_clearance_ratio must be finite and above 1"
             )
+        if (
+            isinstance(self.retreat_ramp_duration_ns, bool)
+            or type(self.retreat_ramp_duration_ns) is not int
+            or self.retreat_ramp_duration_ns <= 0
+        ):
+            raise ValueError(
+                "operation_feel retreat_ramp_duration_ns must be a positive integer"
+            )
         object.__setattr__(self, "softening_distance_m", softening)
         object.__setattr__(self, "free_clearance_ratio", ratio)
 
@@ -227,7 +236,12 @@ class OperationFeelConfig:
             value = {}
         if not isinstance(value, Mapping):
             raise TypeError("operation_feel must be a mapping")
-        allowed = {"enabled", "softening_distance_m", "free_clearance_ratio"}
+        allowed = {
+            "enabled",
+            "softening_distance_m",
+            "free_clearance_ratio",
+            "retreat_ramp_duration_ns",
+        }
         if unknown := set(value) - allowed:
             raise ValueError(f"Unknown operation_feel keys: {sorted(unknown)}")
         return cls(**dict(value))
@@ -237,6 +251,7 @@ class OperationFeelConfig:
             "enabled": self.enabled,
             "softening_distance_m": self.softening_distance_m,
             "free_clearance_ratio": self.free_clearance_ratio,
+            "retreat_ramp_duration_ns": self.retreat_ramp_duration_ns,
         }
 
 
@@ -269,6 +284,7 @@ class _ArmBoundaryState:
     workspace_minimum: tuple[float, float, float] | None = None
     workspace_maximum: tuple[float, float, float] | None = None
     workspace_generation: int | None = None
+    retreat_started_ns: int | None = None
 
 
 @dataclass(frozen=True)
@@ -336,6 +352,30 @@ class OperationFeelShaper:
         state.scaling_fraction = None
         state.acceptance_kind = ""
         state.collision_pair = None
+        state.retreat_started_ns = None
+
+    def _retreat_response(
+        self,
+        state: _ArmBoundaryState,
+        time_ns: int,
+        period_ns: int,
+    ) -> tuple[float, dict[str, Any]]:
+        if isinstance(time_ns, bool) or type(time_ns) is not int:
+            raise TypeError("operation_feel time_ns must be an integer")
+        if isinstance(period_ns, bool) or type(period_ns) is not int or period_ns < 0:
+            raise TypeError("operation_feel period_ns must be a nonnegative integer")
+        if state.retreat_started_ns is None or time_ns < state.retreat_started_ns:
+            state.retreat_started_ns = time_ns
+        elapsed_ns = time_ns - state.retreat_started_ns + period_ns
+        fraction = elapsed_ns / self.config.retreat_ramp_duration_ns
+        scale = _smoothstep(fraction)
+        return scale, {
+            "state": "ramping" if scale < 1.0 else "complete",
+            "scale": scale,
+            "started_ns": state.retreat_started_ns,
+            "elapsed_ns": elapsed_ns,
+            "duration_ns": self.config.retreat_ramp_duration_ns,
+        }
 
     def _clearance_ratio(self, state: _ArmBoundaryState) -> float | None:
         if state.clearance_m is None or state.collision_margin_m is None:
@@ -415,7 +455,13 @@ class OperationFeelShaper:
         return _smoothstep(fraction)
 
     def shape(
-        self, arm: str, reference: Pose | None, target: Pose
+        self,
+        arm: str,
+        reference: Pose | None,
+        target: Pose,
+        *,
+        time_ns: int,
+        period_ns: int,
     ) -> OperationFeelShape:
         """Attenuate one candidate without ever expanding its displacement."""
         if (
@@ -440,7 +486,12 @@ class OperationFeelShaper:
             motion_class, projection = self._classify_motion(
                 translation, translation_norm, state.direction
             )
-            scale = 1.0 if motion_class == "retreat" else _clamp01(response)
+            retreat_ramp = None
+            if motion_class == "retreat":
+                scale, retreat_ramp = self._retreat_response(state, time_ns, period_ns)
+            else:
+                state.retreat_started_ns = None
+                scale = _clamp01(response)
             channels.append(
                 {
                     "kind": "backend_boundary_history",
@@ -449,6 +500,7 @@ class OperationFeelShaper:
                     "projection_m": projection,
                     "response_basis": basis,
                     "response": response,
+                    "retreat_ramp": retreat_ramp,
                 }
             )
 
@@ -547,6 +599,7 @@ class OperationFeelShaper:
             "attenuation": 1.0 - scale,
             "motion_class": dominant["motion_class"],
             "response_basis": dominant["response_basis"],
+            "retreat_ramp": dominant.get("retreat_ramp"),
             "translation_displacement_m": translation_norm,
             "translation_projection_m": dominant["projection_m"],
             "rotation_delta_rad": rotation_norm,
