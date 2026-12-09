@@ -11,7 +11,7 @@ from bisect import bisect_left
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from itertools import product
-from math import atan2, cos, dist, isfinite, radians, sin, sqrt
+from math import atan2, cos, dist, frexp, inf, isfinite, nextafter, radians, sin, sqrt
 from pathlib import Path
 from typing import Any, cast
 
@@ -1367,6 +1367,95 @@ def _outward_upper(base: Any, pad: Any) -> Any:
     return np.where(pad > 0.0, outward, rounded)
 
 
+def _exact_by_scaling_product_scalar(a: float, b: float, product: float) -> bool:
+    """Scalar form of the exact power-of-two multiplication test."""
+    mantissa_a, _ = frexp(a)
+    mantissa_b, _ = frexp(b)
+    power_of_two_input = abs(mantissa_a) == 0.5 or abs(mantissa_b) == 0.5
+    normal_product = abs(product) >= _WORLD_AABB_MIN_NORMAL
+    return a == 0.0 or b == 0.0 or (power_of_two_input and normal_product)
+
+
+def _product_rounding_bound_scalar(a: float, b: float, product: float) -> float:
+    """Scalar form of the conservative multiplication rounding bound."""
+    if _exact_by_scaling_product_scalar(a, b, product):
+        return 0.0
+    return _WORLD_AABB_EPSILON * abs(product) + _WORLD_AABB_SUBNORMAL
+
+
+def _outward_lower_scalar(base: float, pad: float) -> float:
+    rounded = base - pad
+    return nextafter(rounded, -inf) if pad > 0.0 else rounded
+
+
+def _outward_upper_scalar(base: float, pad: float) -> float:
+    rounded = base + pad
+    return nextafter(rounded, inf) if pad > 0.0 else rounded
+
+
+def _world_aabb_axis_bounds_scalar(
+    position: float,
+    r0: float,
+    r1: float,
+    r2: float,
+    center0: float,
+    center1: float,
+    center2: float,
+    half0: float,
+    half1: float,
+    half2: float,
+) -> tuple[float, float]:
+    """Evaluate one outward-rounded world AABB axis without NumPy scalar overhead."""
+    center_product0 = r0 * center0
+    center_product1 = r1 * center1
+    center_product2 = r2 * center2
+    center_product_error = (
+        _product_rounding_bound_scalar(r0, center0, center_product0)
+        + _product_rounding_bound_scalar(r1, center1, center_product1)
+        + _product_rounding_bound_scalar(r2, center2, center_product2)
+    )
+
+    center_first = position + center_product0
+    center_error0 = _addition_error(position, center_product0, center_first)
+    center_second = center_product1 + center_product2
+    center_error1 = _addition_error(center_product1, center_product2, center_second)
+    world_center = center_first + center_second
+    center_error2 = _addition_error(center_first, center_second, world_center)
+    center_error = (
+        center_product_error
+        + abs(center_error0)
+        + abs(center_error1)
+        + abs(center_error2)
+    )
+
+    abs_r0 = abs(r0)
+    abs_r1 = abs(r1)
+    abs_r2 = abs(r2)
+    half_product0 = abs_r0 * half0
+    half_product1 = abs_r1 * half1
+    half_product2 = abs_r2 * half2
+    half_product_error = (
+        _product_rounding_bound_scalar(abs_r0, half0, half_product0)
+        + _product_rounding_bound_scalar(abs_r1, half1, half_product1)
+        + _product_rounding_bound_scalar(abs_r2, half2, half_product2)
+    )
+    half_first = half_product0 + half_product1
+    half_error0 = _addition_error(half_product0, half_product1, half_first)
+    world_half = half_first + half_product2
+    half_error1 = _addition_error(half_first, half_product2, world_half)
+    half_error = half_product_error + abs(half_error0) + abs(half_error1)
+
+    lower_base = world_center - world_half
+    lower_base_error = _addition_error(world_center, -world_half, lower_base)
+    upper_base = world_center + world_half
+    upper_base_error = _addition_error(world_center, world_half, upper_base)
+    lower_pad = 4.0 * (center_error + half_error + abs(lower_base_error))
+    upper_pad = 4.0 * (center_error + half_error + abs(upper_base_error))
+    return _outward_lower_scalar(lower_base, lower_pad), _outward_upper_scalar(
+        upper_base, upper_pad
+    )
+
+
 def _world_aabb_axis_bounds(
     position: Any,
     r0: Any,
@@ -1399,6 +1488,20 @@ def _world_aabb_axis_bounds(
     while still covering floating-point evaluation error of the stored finite
     model coordinates.
     """
+    if np.isscalar(position):
+        return _world_aabb_axis_bounds_scalar(
+            float(position),
+            float(r0),
+            float(r1),
+            float(r2),
+            float(center0),
+            float(center1),
+            float(center2),
+            float(half0),
+            float(half1),
+            float(half2),
+        )
+
     center_product0 = r0 * center0
     center_product1 = r1 * center1
     center_product2 = r2 * center2
