@@ -15,15 +15,17 @@ from scipy.spatial.transform import Rotation, Slerp
 from ..contracts import ArmCommand, ArmCommandResult, Pose
 from .batch import rejected_arm_result
 
-# Rejection reasons caused by the swept-path clearance, where executing a
-# shorter prefix of the same motion can still certify. Configuration, inverse
-# kinematics, or geometry-contract failures are never scaled: shortening the
-# motion does not repair them.
+# Rejection reasons caused by the swept-path clearance or the operational reach
+# boundary, where executing a shorter prefix of the same motion can still certify.
+# Inverse-kinematic non-convergence is included only as a Cartesian boundary
+# condition: every scaled candidate is still solved and collision-certified in
+# full, while configuration and geometry-contract failures are never scaled.
 _SCALABLE_REASONS = frozenset(
     {
         "path_clearance_violation",
         "sweep_uncertainty_unresolved",
         "configuration_check_budget_exhausted",
+        "ik_no_convergence",
     }
 )
 # Bisection iterations for the largest certifiable motion fraction. Five

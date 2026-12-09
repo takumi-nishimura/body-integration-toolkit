@@ -13,8 +13,10 @@ physical_configurations:
       width: 672
       height: 376
     frame: {model: aluminum_frame}
-    # Guarded-operation defaults. TCP bounds are body-root-frame metres and are
-    # intentionally conservative around the stock xArm demonstration workspace.
+    # Guarded-operation defaults. TCP bounds are body-root-frame metres. The
+    # 0.65 m forward bound is deliberately slightly permissive: a cold fixed-
+    # orientation IK scan reaches 0.64 m near z=1.2 m, and this cheap gate must
+    # not reject boundary targets before certified fractional scaling can run.
     safety:
       collision_margin_m: 0.02
       initial_sweep_substeps: 2
@@ -35,7 +37,7 @@ physical_configurations:
         initial_joints: {joint1: 0.30, joint2: 0.70, joint3: 0, joint4: 1.20, joint5: 0, joint6: 1.20, joint7: 0}
         tcp_bounds_m:
           minimum: [0.05, -0.55, 0.75]
-          maximum: [0.75, 0.55, 1.45]
+          maximum: [0.65, 0.55, 1.45]
       neck:
         model_ref: lite6
         role: camera_mount

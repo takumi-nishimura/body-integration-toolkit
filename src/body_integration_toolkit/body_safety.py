@@ -28,7 +28,9 @@ RETRIABLE_REJECTION_REASONS = frozenset(
         "sweep_uncertainty_unresolved",
         "configuration_check_budget_exhausted",
         "batch_rejected_by_other_arm",
+        "batch_not_evaluated_after_bounds_reject",
         "tcp_outside_workspace_bounds",
+        "ik_no_convergence",
     }
 )
 

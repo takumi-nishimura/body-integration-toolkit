@@ -123,7 +123,7 @@ def test_torso_forward_and_rotation_move_only_the_commanded_arm(
         ("ik_no_convergence", "ik_no_convergence"),
     ],
 )
-def test_failed_ik_preserves_prior_setpoint_marker_and_measured_state(
+def test_target_boundary_preserves_marker_and_measured_state(
     backend, target_kind, reason
 ):
     start = backend.observe()["left_arm"].pose
@@ -138,11 +138,25 @@ def test_failed_ik_preserves_prior_setpoint_marker_and_measured_state(
     else:
         impossible = Pose((0.5, 0.0, 0.75), start.quaternion_xyzw)
     result = backend.send("left_arm", impossible)
-    assert result.accepted_target is None
-    assert result.sent_values == ()
-    assert result.reason == reason
-    np.testing.assert_array_equal(backend.data.ctrl, ctrl)
-    np.testing.assert_array_equal(backend.data.mocap_pos, marker)
+    if target_kind == "outside_tcp_bounds":
+        assert result.accepted_target is None
+        assert result.sent_values == ()
+        assert result.reason == reason
+        np.testing.assert_array_equal(backend.data.ctrl, ctrl)
+    else:
+        # Fixed-orientation non-convergence is an operational reach boundary:
+        # the largest independently certified prefix is executed instead of
+        # rejecting the command outright.
+        assert result.accepted_target is not None
+        assert result.sent_values != ()
+        assert result.reason == ""
+        scaling = result.evidence["batch_inspection"]["motion_scaling"]
+        assert scaling["original_reason"] == reason
+        expected_marker = marker.copy()
+        expected_marker[0] = result.accepted_target.position
+        np.testing.assert_array_equal(backend.data.mocap_pos, expected_marker)
+    if target_kind == "outside_tcp_bounds":
+        np.testing.assert_array_equal(backend.data.mocap_pos, marker)
     assert backend.observe() == measured
 
 

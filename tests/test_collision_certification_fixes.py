@@ -164,3 +164,19 @@ def test_bounded_at_snapshot_remains_engaged_during_incremental_motion():
 
     assert models == ["bounded_at_snapshot"] * 4
 
+
+def test_ik_reach_boundary_executes_certified_prefix_instead_of_latching():
+    with prepared_full_body_backend() as sim:
+        start = sim.observe()["left_arm"].pose
+        # This target is inside the cheap TCP box but outside the convergence
+        # basin of the fixed-orientation IK at the full displacement.
+        target = Pose((0.50, 0.0, 0.75), start.quaternion_xyzw)
+
+        result = sim.send("left_arm", target)
+
+    assert result.accepted_target is not None
+    assert result.reason == ""
+    prediction = result.evidence["batch_inspection"]
+    scaling = prediction["motion_scaling"]
+    assert scaling["original_reason"] == "ik_no_convergence"
+    assert 0.0 < scaling["fraction"] < 1.0

@@ -391,6 +391,39 @@ def test_clearance_rejection_does_not_latch_and_operation_resumes(
     assert right[3]["command_result"]["outcome"] == "accepted"
 
 
+@pytest.mark.parametrize(
+    "operational_reason",
+    ["ik_no_convergence", "batch_not_evaluated_after_bounds_reject"],
+)
+def test_ik_and_bounds_evaluations_do_not_latch_and_operation_resumes(
+    monkeypatch, tmp_path, operational_reason
+):
+    class OperationalRejectMock(MockBackend):
+        def __init__(self, arms, **kwargs):
+            super().__init__(arms, **kwargs)
+            self.rejects_remaining = 2
+
+        def send(self, target_id: str, target: Pose) -> SendResult:
+            if target_id == "right_arm" and self.rejects_remaining > 0:
+                self.rejects_remaining -= 1
+                return SendResult(None, "tcp_pose_xyzw", (), operational_reason)
+            return super().send(target_id, target)
+
+    ex = short_experiment(ticks=5)
+    backend = OperationalRejectMock(ex.body.arms)
+    run_with_backend(monkeypatch, tmp_path, ex, backend)
+
+    _, records = read_session(tmp_path / "session")
+    ticks = [r for r in records if r["type"] == "tick"]
+    right = [t["targets"]["right_arm"] for t in ticks]
+    assert right[0]["command_result"]["outcome"] == "rejected"
+    assert right[0]["command_result"]["reason"] == operational_reason
+    assert right[1]["command_result"]["outcome"] == "rejected"
+    assert all(t["decision"]["status"] != "HOLD" for t in right)
+    assert right[2]["command_result"]["outcome"] == "accepted"
+    assert right[3]["command_result"]["outcome"] == "accepted"
+
+
 def test_mock_and_mujoco_share_the_explicit_lifecycle_and_capability_contract():
     pytest.importorskip("mujoco")
     from body_integration_toolkit.bodies.configuration import load_body
