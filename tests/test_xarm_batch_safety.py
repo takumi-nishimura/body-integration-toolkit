@@ -68,17 +68,17 @@ def _wide_config(*, margin: float) -> XArmSafetyConfig:
     )
 
 
-def test_shipped_dual_body_has_complete_full_envelope_safety_defaults():
+def test_shipped_dual_body_has_complete_bounded_safety_defaults():
     body = _dual_body()
 
     assert body.safety is not None
     assert set(body.safety.tcp_bounds_m) == {"left_arm", "right_arm"}
-    assert body.safety.gripper_motion_model == "full_travel_envelope"
+    assert body.safety.gripper_motion_model == "bounded_at_snapshot"
     assert body.safety.collision_margin_m > 0.0
     assert body.safety.max_sweep_substeps >= body.safety.initial_sweep_substeps
 
 
-def test_nominal_dual_demo_motion_is_clear_with_full_travel_envelope(dual_mirror):
+def test_nominal_dual_demo_motion_is_clear_with_shipped_gripper_model(dual_mirror):
     body = _dual_body()
     current = dual_mirror.tcp_pose("left_arm")
     target = Pose(
@@ -190,7 +190,9 @@ def test_frame_collision_between_clear_endpoints_is_not_approved(dual_mirror):
     assert 0.0 < pair["cell_center_parameters"]["left_arm"] < 1.0
 
 
-def test_shipped_dual_demo_peak_targets_remain_clear_with_full_envelope(dual_mirror):
+def test_shipped_dual_demo_peak_targets_remain_clear_with_shipped_gripper_model(
+    dual_mirror,
+):
     body = _dual_body()
     experiment = Experiment.load(
         ROOT / "configs" / "experiments" / "dual_xarm7_demo.yaml"
@@ -230,14 +232,17 @@ def test_shipped_dual_demo_peak_targets_remain_clear_with_full_envelope(dual_mir
         )
 
 
-def test_full_travel_envelope_is_more_conservative_than_fixed_snapshot(dual_mirror):
+def test_full_travel_envelope_is_more_conservative_than_bounded_and_fixed_snapshot(
+    dual_mirror,
+):
     body = _dual_body()
     left = dual_mirror.tcp_pose("left_arm")
     target = _shifted(left, -0.12)
     fixed = _fixed_snapshot_config(body)
 
     fixed_result = inspect_xarm_batch(dual_mirror, {"left_arm": target}, fixed)
-    envelope_result = inspect_xarm_batch(dual_mirror, {"left_arm": target}, body.safety)
+    full = replace(fixed, gripper_motion_model="full_travel_envelope")
+    envelope_result = inspect_xarm_batch(dual_mirror, {"left_arm": target}, full)
 
     assert fixed_result.status == "clear"
     bounded = replace(fixed, gripper_motion_model="bounded_at_snapshot")
@@ -522,10 +527,11 @@ def test_scalar_broadphase_and_initial_grid_bound_close_proximity_queries(
             ),
             close_right.quaternion_xyzw,
         )
+        full = replace(body.safety, gripper_motion_model="full_travel_envelope")
         result = inspect_xarm_batch(
             dual_mirror,
             {"left_arm": left_pose, "right_arm": stepped_right},
-            body.safety,
+            full,
         )
 
         assert result.status == "clear"
@@ -672,7 +678,8 @@ def test_inspection_invalidates_across_mirror_mutations_and_distinct_configs(
 
         # Distinct safety configs on identical state produce distinct verdicts.
         clear_fixed = inspect_xarm_batch(dual_mirror, {"left_arm": target}, fixed)
-        reject_env = inspect_xarm_batch(dual_mirror, {"left_arm": target}, body.safety)
+        full = replace(fixed, gripper_motion_model="full_travel_envelope")
+        reject_env = inspect_xarm_batch(dual_mirror, {"left_arm": target}, full)
         assert clear_fixed.status == "clear"
         assert reject_env.status == "reject"
 
@@ -761,7 +768,12 @@ def test_broadphase_fast_path_matches_fallbacks_under_subdivision(
             right.quaternion_xyzw,
         ),
     }
-    safety = replace(body.safety, initial_sweep_substeps=2, max_sweep_substeps=16)
+    safety = replace(
+        body.safety,
+        gripper_motion_model="full_travel_envelope",
+        initial_sweep_substeps=2,
+        max_sweep_substeps=16,
+    )
 
     geometry = xarm_model.prepare_safety_geometry(dual_mirror)
     optimized = inspect_xarm_batch(dual_mirror, targets, safety)

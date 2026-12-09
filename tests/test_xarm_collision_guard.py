@@ -158,12 +158,14 @@ def _make_backend(
         batch_inspector=None
         if production_geometry
         else checked_single_target_batch_inspector,
-        batch_safety_config=body.safety
-        if production_geometry
-        else {
-            "test": "checked-single-target",
-            "gripper_motion_model": "full_travel_envelope",
-        },
+        batch_safety_config=(
+            replace(body.safety, gripper_motion_model="full_travel_envelope")
+            if production_geometry
+            else {
+                "test": "checked-single-target",
+                "gripper_motion_model": "full_travel_envelope",
+            }
+        ),
     )
     return backend, body
 
@@ -442,7 +444,9 @@ def test_sim_and_real_backends_report_the_same_target_guard_outcomes():
         camera_mounts=body.camera_mounts,
         frame_model=body.frame_model,
         batch_inspector=None,
-        batch_safety_config=body.safety,
+        batch_safety_config=replace(
+            body.safety, gripper_motion_model="full_travel_envelope"
+        ),
     )
     sim.connect()
     sim.prepare()

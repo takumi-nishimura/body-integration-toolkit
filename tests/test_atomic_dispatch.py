@@ -440,8 +440,9 @@ def test_xarm_batch_preparation_fails_closed_when_the_inspector_is_missing():
     sim.close()
 
 
-def test_hand_only_full_envelope_inspects_stationary_arms_once_with_real_geometry():
+def test_hand_only_bounded_default_inspects_stationary_arms_once_with_full_envelope():
     pytest.importorskip("mujoco")
+    from dataclasses import replace
     from body_integration_toolkit.backends.sim.mujoco import MujocoBackend
     from body_integration_toolkit.backends.xarm_model import inspect_xarm_batch
     from body_integration_toolkit.bodies.hand import trigger_input
@@ -479,7 +480,7 @@ def test_hand_only_full_envelope_inspects_stationary_arms_once_with_real_geometr
     assert result.accepted_command is not None
     assert len(calls) == 1
     targets, passed_safety = calls[0]
-    assert passed_safety is safety
+    assert passed_safety == replace(safety, gripper_motion_model="full_travel_envelope")
     assert set(targets) == {"left_arm", "right_arm"}
     for arm_id, target in targets.items():
         assert target == before[arm_id].pose

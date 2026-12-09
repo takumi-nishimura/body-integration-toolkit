@@ -23,8 +23,10 @@ physical_configurations:
       max_sweep_substeps: 32
       max_configuration_checks: 256
       max_distance_queries: 4000
-      # The stock gripper-enabled dual demo certifies every supported opening.
-      gripper_motion_model: full_travel_envelope
+      # Bounded snapshots reduce gripper over-conservatism once hand motion has
+      # settled; backends without sufficient hand evidence must use a stricter
+      # model or fail closed.
+      gripper_motion_model: bounded_at_snapshot
     # Physical frame mounts reconstructed in docs/frame-geometry.md.
     components:
       left_arm:
