@@ -180,3 +180,33 @@ def test_ik_reach_boundary_executes_certified_prefix_instead_of_latching():
     scaling = prediction["motion_scaling"]
     assert scaling["original_reason"] == "ik_no_convergence"
     assert 0.0 < scaling["fraction"] < 1.0
+
+
+def test_workspace_boundary_executes_certified_prefix_instead_of_rejecting():
+    with prepared_full_body_backend() as sim:
+        start = sim.observe()["left_arm"].pose
+        x, y, z = start.position
+        target = Pose((x + 4.0, y, z), start.quaternion_xyzw)
+
+        result = sim.send("left_arm", target)
+
+    assert result.accepted_target is not None
+    assert result.reason == ""
+    prediction = result.evidence["batch_inspection"]
+    assert prediction["batch_status"] == "clear"
+    scaling = prediction["motion_scaling"]
+    assert scaling["original_reason"] == "tcp_outside_workspace_bounds"
+    assert scaling["original_evidence"] == {
+        "stage": "cheap_tcp_bounds",
+        "violating_arms": ["left_arm"],
+        "collision_model": "not_evaluated_after_cheap_reject",
+    }
+    assert scaling["search"] == "bisection_tcp_interpolation"
+    assert 0.0 < scaling["fraction"] < 1.0
+    expected_x = x + 4.0 * scaling["fraction"]
+    assert result.accepted_target.position[0] == pytest.approx(expected_x)
+    body = load_body(ROOT / "configs" / "bodies" / "dual_xarm7.yaml")
+    assert body.safety is not None
+    assert body.safety.tcp_bounds_m["left_arm"].contains(
+        result.accepted_target.position
+    )

@@ -15,7 +15,7 @@ from scipy.spatial.transform import Rotation, Slerp
 from ..contracts import ArmCommand, ArmCommandResult, Pose
 from .batch import rejected_arm_result
 
-# Rejection reasons caused by the swept-path clearance or the operational reach
+# Rejection reasons caused by swept-path clearance or an operational workspace
 # boundary, where executing a shorter prefix of the same motion can still certify.
 # Inverse-kinematic non-convergence is included only as a Cartesian boundary
 # condition: every scaled candidate is still solved and collision-certified in
@@ -25,6 +25,7 @@ _SCALABLE_REASONS = frozenset(
         "path_clearance_violation",
         "sweep_uncertainty_unresolved",
         "configuration_check_budget_exhausted",
+        "tcp_outside_workspace_bounds",
         "ik_no_convergence",
     }
 )

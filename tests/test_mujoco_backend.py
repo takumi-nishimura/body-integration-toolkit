@@ -1,5 +1,6 @@
 import os
 from contextlib import nullcontext
+from dataclasses import replace
 from importlib import import_module
 from time import sleep
 from unittest.mock import Mock
@@ -8,7 +9,11 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from body_integration_toolkit.contracts import Arm, Pose
+from body_integration_toolkit.body_safety import (
+    RETRIABLE_REJECTION_REASONS,
+    AxisAlignedBounds,
+)
+from body_integration_toolkit.contracts import Arm, ArmCommand, Pose
 from tests.xarm_fixtures import (
     XARM7_ASSETS as ASSETS,
     dual_xarm7_arms,
@@ -130,7 +135,6 @@ def test_target_boundary_preserves_marker_and_measured_state(
     x, y, z = start.position
     valid = Pose((x + 0.01, y, z), start.quaternion_xyzw)
     assert backend.send("left_arm", valid).accepted_target == valid
-    ctrl = backend.data.ctrl.copy()
     marker = backend.data.mocap_pos.copy()
     measured = backend.observe()
     if target_kind == "outside_tcp_bounds":
@@ -138,26 +142,129 @@ def test_target_boundary_preserves_marker_and_measured_state(
     else:
         impossible = Pose((0.5, 0.0, 0.75), start.quaternion_xyzw)
     result = backend.send("left_arm", impossible)
+
+    # Workspace and fixed-orientation reach limits are operational boundaries:
+    # the largest independently certified prefix is executed instead of
+    # rejecting the command outright.
+    assert result.accepted_target is not None
+    assert result.sent_values != ()
+    assert result.reason == ""
+    scaling = result.evidence["batch_inspection"]["motion_scaling"]
+    assert scaling["original_reason"] == reason
+    assert 0.0 < scaling["fraction"] < 1.0
+    assert scaling["search"] == "bisection_tcp_interpolation"
+    expected_position = np.asarray(start.position) + scaling["fraction"] * (
+        np.asarray(impossible.position) - np.asarray(start.position)
+    )
+    np.testing.assert_allclose(
+        result.accepted_target.position, expected_position, rtol=0, atol=1e-12
+    )
     if target_kind == "outside_tcp_bounds":
-        assert result.accepted_target is None
-        assert result.sent_values == ()
-        assert result.reason == reason
-        np.testing.assert_array_equal(backend.data.ctrl, ctrl)
-    else:
-        # Fixed-orientation non-convergence is an operational reach boundary:
-        # the largest independently certified prefix is executed instead of
-        # rejecting the command outright.
-        assert result.accepted_target is not None
-        assert result.sent_values != ()
-        assert result.reason == ""
-        scaling = result.evidence["batch_inspection"]["motion_scaling"]
-        assert scaling["original_reason"] == reason
-        expected_marker = marker.copy()
-        expected_marker[0] = result.accepted_target.position
-        np.testing.assert_array_equal(backend.data.mocap_pos, expected_marker)
-    if target_kind == "outside_tcp_bounds":
-        np.testing.assert_array_equal(backend.data.mocap_pos, marker)
+        assert scaling["original_evidence"] == {
+            "stage": "cheap_tcp_bounds",
+            "violating_arms": ["left_arm"],
+            "collision_model": "not_evaluated_after_cheap_reject",
+        }
+    expected_marker = marker.copy()
+    expected_marker[0] = result.accepted_target.position
+    np.testing.assert_array_equal(backend.data.mocap_pos, expected_marker)
     assert backend.observe() == measured
+
+
+def test_workspace_boundary_scales_the_synchronized_batch_with_one_fraction(backend):
+    before = backend.observe()
+    left_start = before["left_arm"].pose
+    right_start = before["right_arm"].pose
+    left_target = Pose(
+        (
+            left_start.position[0] + 4.0,
+            left_start.position[1],
+            left_start.position[2],
+        ),
+        left_start.quaternion_xyzw,
+    )
+    right_target = Pose(
+        (
+            right_start.position[0] + 0.01,
+            right_start.position[1],
+            right_start.position[2],
+        ),
+        right_start.quaternion_xyzw,
+    )
+
+    batch = backend.send_batch(
+        (
+            ArmCommand("left_arm", left_target, 1),
+            ArmCommand("right_arm", right_target, 2),
+        )
+    )
+
+    assert batch.write_authorized
+    assert batch.reason == ""
+    scaling = batch.evidence["batch_inspection"]["motion_scaling"]
+    assert scaling["original_reason"] == "tcp_outside_workspace_bounds"
+    assert 0.0 < scaling["fraction"] < 1.0
+    results = batch.by_target()
+    for arm, start, target in (
+        ("left_arm", left_start, left_target),
+        ("right_arm", right_start, right_target),
+    ):
+        result = results[arm]
+        assert result.outcome == "accepted"
+        assert result.reason == ""
+        assert result.send_result is not None
+        accepted = result.send_result.accepted_target
+        assert accepted is not None
+        expected = np.asarray(start.position) + scaling["fraction"] * (
+            np.asarray(target.position) - np.asarray(start.position)
+        )
+        np.testing.assert_allclose(accepted.position, expected, rtol=0, atol=1e-12)
+    right_accepted = results["right_arm"].send_result.accepted_target
+    assert right_accepted is not None
+    # One certificate covers the synchronized relative motion. The nonviolating
+    # arm therefore uses the same certified fraction instead of receiving an
+    # uncertified full-motion exception.
+    assert right_accepted != right_target
+
+
+def test_workspace_boundary_at_bound_has_no_nonzero_certifiable_prefix(backend):
+    start = backend.observe()["left_arm"].pose
+    boundary_x = start.position[0]
+    safety = dual_xarm7_safety()
+    bounds = dict(safety.tcp_bounds_m)
+    left_bounds = bounds["left_arm"]
+    bounds["left_arm"] = AxisAlignedBounds(
+        left_bounds.minimum,
+        (boundary_x, left_bounds.maximum[1], left_bounds.maximum[2]),
+    )
+    bounded_safety = replace(safety, tcp_bounds_m=bounds)
+
+    with prepared_mujoco_backend(
+        ARMS, ASSETS, batch_safety_config=bounded_safety
+    ) as bounded_backend:
+        bounded_start = bounded_backend.observe()["left_arm"].pose
+        assert bounded_start.position[0] == boundary_x
+        ctrl = bounded_backend.data.ctrl.copy()
+        marker = bounded_backend.data.mocap_pos.copy()
+        target = Pose(
+            (boundary_x + 0.01, bounded_start.position[1], bounded_start.position[2]),
+            bounded_start.quaternion_xyzw,
+        )
+
+        result = bounded_backend.send("left_arm", target)
+
+    assert result.accepted_target is None
+    assert result.sent_values == ()
+    assert result.reason == "tcp_outside_workspace_bounds"
+    assert result.reason in RETRIABLE_REJECTION_REASONS
+    prediction = result.evidence["collision_guard"]["prediction"]
+    scaling = prediction["motion_scaling"]
+    assert scaling["original_reason"] == "tcp_outside_workspace_bounds"
+    assert scaling["fraction"] == 0.0
+    assert scaling["search"] == "bisection_tcp_interpolation"
+    assert scaling["original_evidence"]["stage"] == "cheap_tcp_bounds"
+    np.testing.assert_array_equal(bounded_backend.data.ctrl, ctrl)
+    np.testing.assert_array_equal(bounded_backend.data.mocap_pos, marker)
 
 
 def test_substep_remainder_is_carried_between_control_ticks(backend):

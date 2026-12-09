@@ -22,6 +22,7 @@ from body_integration_toolkit.backends.real.xarm import (
 )
 from body_integration_toolkit.backends.server import BackendNodeSession
 from body_integration_toolkit.bodies.configuration import load_body
+from body_integration_toolkit.body_safety import AxisAlignedBounds
 from body_integration_toolkit.contracts import Pose
 from body_integration_toolkit.runtime import ControlEpisode, raise_if_control_fault
 from body_integration_toolkit.scenario import Experiment, frames
@@ -467,6 +468,7 @@ def test_sim_and_real_backends_report_the_same_target_guard_outcomes():
 
     outcomes = {}
     scaling_fractions = {}
+    scaling_reasons = {}
     for label, target in targets.items():
         sim_result = sim.send("left_arm", target)
         real_result = real.send("left_arm", target)
@@ -475,21 +477,20 @@ def test_sim_and_real_backends_report_the_same_target_guard_outcomes():
         scaling = sim_result.evidence.get("batch_inspection", {}).get("motion_scaling")
         if scaling is not None:
             scaling_fractions[label] = scaling["fraction"]
+            scaling_reasons[label] = scaling["original_reason"]
 
     assert sim._safety_mirror._safety_geometry is sim_geometry
     assert real._mirror._safety_geometry is real_geometry
-    # The collision outcome is no longer a hard rejection: both backends execute
-    # the largest certifiable prefix of the motion and report it as clear.
+    # Collision and workspace-boundary outcomes are not hard rejections: both
+    # backends execute the largest certifiable prefix of the motion.
     assert outcomes == {
         "clear": ("", ""),
         "arm_arm_collision": ("", ""),
-        "arm_frame_collision": (
-            "tcp_outside_workspace_bounds",
-            "tcp_outside_workspace_bounds",
-        ),
+        "arm_frame_collision": ("", ""),
     }
-    fraction = scaling_fractions["arm_arm_collision"]
-    assert 0.0 < fraction < 1.0
+    assert scaling_reasons["arm_frame_collision"] == "tcp_outside_workspace_bounds"
+    for label in ("arm_arm_collision", "arm_frame_collision"):
+        assert 0.0 < scaling_fractions[label] < 1.0
     sim.close()
     real.close()
 
@@ -1010,11 +1011,24 @@ def test_batch_receipts_precede_stop_interrupt(
     backend.close()
 
 
-def test_real_batch_geometry_rejection_writes_no_arm():
+def test_real_batch_zero_prefix_workspace_rejection_writes_no_arm():
     opened: dict[str, GuardedFakeXArm] = {}
     now = [_START_NS]
     backend = _multi_write_backend(opened, now)
     commands = list(_batch_commands(backend))
+    right_current = backend.observe()["right_arm"].pose
+    safety = backend._batch_safety_config
+    bounds = dict(safety.tcp_bounds_m)
+    right_bounds = bounds["right_arm"]
+    bounds["right_arm"] = AxisAlignedBounds(
+        right_bounds.minimum,
+        (
+            right_current.position[0],
+            right_bounds.maximum[1],
+            right_bounds.maximum[2],
+        ),
+    )
+    backend._batch_safety_config = replace(safety, tcp_bounds_m=bounds)
     right = commands[1].target
     commands[1] = type(commands[1])(
         "right_arm",

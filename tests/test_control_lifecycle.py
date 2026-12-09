@@ -393,7 +393,11 @@ def test_clearance_rejection_does_not_latch_and_operation_resumes(
 
 @pytest.mark.parametrize(
     "operational_reason",
-    ["ik_no_convergence", "batch_not_evaluated_after_bounds_reject"],
+    [
+        "ik_no_convergence",
+        "batch_not_evaluated_after_bounds_reject",
+        "tcp_outside_workspace_bounds",
+    ],
 )
 def test_ik_and_bounds_evaluations_do_not_latch_and_operation_resumes(
     monkeypatch, tmp_path, operational_reason
@@ -422,6 +426,78 @@ def test_ik_and_bounds_evaluations_do_not_latch_and_operation_resumes(
     assert all(t["decision"]["status"] != "HOLD" for t in right)
     assert right[2]["command_result"]["outcome"] == "accepted"
     assert right[3]["command_result"]["outcome"] == "accepted"
+
+
+def test_scaled_workspace_acceptance_does_not_wind_up_reference_on_reversal(
+    monkeypatch, tmp_path
+):
+    class WorkspaceBoundaryMock(MockBackend):
+        x_limit = 0.03
+
+        def send(self, target_id: str, target: Pose) -> SendResult:
+            if target.position[0] > self.x_limit:
+                reference = self._targets[target_id]
+                if reference.position[0] >= self.x_limit:
+                    return SendResult(
+                        None, "tcp_pose_xyzw", (), "tcp_outside_workspace_bounds"
+                    )
+                target = Pose(
+                    (self.x_limit, target.position[1], target.position[2]),
+                    target.quaternion_xyzw,
+                )
+            return super().send(target_id, target)
+
+    ex = short_experiment(ticks=16)
+    ex.config["episodes"][0]["active_targets"] = ["left_arm"]
+    ex.validate()
+    backend = WorkspaceBoundaryMock(ex.body.arms)
+    run_with_backend(monkeypatch, tmp_path, ex, backend)
+
+    _, records = read_session(tmp_path / "session")
+    ticks = [r for r in records if r["type"] == "tick"]
+    left = [t["targets"]["left_arm"] for t in ticks]
+    rejected = [
+        index
+        for index, target in enumerate(left)
+        if target["command_result"]["outcome"] == "rejected"
+    ]
+    assert rejected
+    assert all(
+        left[index]["command_result"]["reason"] == "tcp_outside_workspace_bounds"
+        for index in rejected
+    )
+    assert all(t["decision"]["status"] != "HOLD" for t in left)
+    assert left[rejected[0] + 1]["command_result"]["outcome"] == "accepted"
+
+    limited_x = [t["decision"]["limited_target"]["position"][0] for t in left]
+    accepted_x = [
+        accepted["position"][0]
+        if (accepted := t["command_result"]["accepted_target"]) is not None
+        else None
+        for t in left
+    ]
+    scaled_ticks = [
+        index
+        for index, (limited, accepted) in enumerate(zip(limited_x, accepted_x))
+        if accepted is not None and accepted < limited
+    ]
+    assert scaled_ticks
+    reference_x = left[0]["decision"]["reference"]["position"][0]
+    for target, accepted in zip(left, accepted_x, strict=True):
+        assert target["decision"]["reference"]["position"][0] == pytest.approx(
+            reference_x
+        )
+        if accepted is not None:
+            reference_x = accepted
+
+    reversal = next(
+        index
+        for index, target in enumerate(left)
+        if target["decision"]["delta_position_m"][0] < 0.0
+    )
+    assert accepted_x[reversal] is not None
+    assert accepted_x[reversal - 1] is not None
+    assert accepted_x[reversal] < accepted_x[reversal - 1]
 
 
 def test_mock_and_mujoco_share_the_explicit_lifecycle_and_capability_contract():
