@@ -11,7 +11,7 @@ from bisect import bisect_left
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from itertools import product
-from math import atan2, cos, dist, frexp, inf, isfinite, nextafter, radians, sin, sqrt
+from math import atan2, cos, dist, inf, isfinite, nextafter, radians, sin, sqrt
 from pathlib import Path
 from typing import Any, cast
 
@@ -1324,73 +1324,14 @@ class _SafetyModelGeometry:
 
 
 _WORLD_AABB_EPSILON = float(np.finfo(float).eps)
-_WORLD_AABB_MIN_NORMAL = float(np.finfo(float).tiny)
 _WORLD_AABB_SUBNORMAL = float(np.nextafter(0.0, 1.0))
 
 
-def _exact_by_scaling_product(a: Any, b: Any, product: Any) -> Any:
-    """Identify products exact because one finite input is zero or a power of two."""
-    mantissa_a, _ = np.frexp(a)
-    mantissa_b, _ = np.frexp(b)
-    power_of_two_input = (abs(mantissa_a) == 0.5) | (abs(mantissa_b) == 0.5)
-    normal_product = abs(product) >= _WORLD_AABB_MIN_NORMAL
-    return (a == 0.0) | (b == 0.0) | (power_of_two_input & normal_product)
-
-
-def _product_rounding_bound(a: Any, b: Any, product: Any) -> Any:
-    """Conservative binary64 rounding-error bound for one multiplication."""
-    exact = _exact_by_scaling_product(a, b, product)
-    # For normal results the error is at most u|exact| < eps|product|, with
-    # u = 2^-53 and eps = 2^-52. One minimum subnormal also covers the absolute
-    # rounding error possible when a tiny product underflows into the subnormal
-    # range. Products proved exact above do not need either term.
-    bound = _WORLD_AABB_EPSILON * abs(product) + _WORLD_AABB_SUBNORMAL
-    return np.where(exact, 0.0, bound)
-
-
-def _addition_error(a: Any, b: Any, result: Any) -> Any:
-    """Exact error of a non-overflowing binary64 addition, using TwoSum."""
+def _addition_error_value(a: Any, b: Any, result: Any) -> Any:
+    """Exact rounding error of one non-overflowing binary64 addition."""
     b_virtual = result - a
     a_virtual = result - b_virtual
     return (a - a_virtual) + (b - b_virtual)
-
-
-def _outward_lower(base: Any, pad: Any) -> Any:
-    rounded = base - pad
-    outward = np.nextafter(rounded, -np.inf)
-    return np.where(pad > 0.0, outward, rounded)
-
-
-def _outward_upper(base: Any, pad: Any) -> Any:
-    rounded = base + pad
-    outward = np.nextafter(rounded, np.inf)
-    return np.where(pad > 0.0, outward, rounded)
-
-
-def _exact_by_scaling_product_scalar(a: float, b: float, product: float) -> bool:
-    """Scalar form of the exact power-of-two multiplication test."""
-    mantissa_a, _ = frexp(a)
-    mantissa_b, _ = frexp(b)
-    power_of_two_input = abs(mantissa_a) == 0.5 or abs(mantissa_b) == 0.5
-    normal_product = abs(product) >= _WORLD_AABB_MIN_NORMAL
-    return a == 0.0 or b == 0.0 or (power_of_two_input and normal_product)
-
-
-def _product_rounding_bound_scalar(a: float, b: float, product: float) -> float:
-    """Scalar form of the conservative multiplication rounding bound."""
-    if _exact_by_scaling_product_scalar(a, b, product):
-        return 0.0
-    return _WORLD_AABB_EPSILON * abs(product) + _WORLD_AABB_SUBNORMAL
-
-
-def _outward_lower_scalar(base: float, pad: float) -> float:
-    rounded = base - pad
-    return nextafter(rounded, -inf) if pad > 0.0 else rounded
-
-
-def _outward_upper_scalar(base: float, pad: float) -> float:
-    rounded = base + pad
-    return nextafter(rounded, inf) if pad > 0.0 else rounded
 
 
 def _world_aabb_axis_bounds_scalar(
@@ -1409,50 +1350,60 @@ def _world_aabb_axis_bounds_scalar(
     center_product0 = r0 * center0
     center_product1 = r1 * center1
     center_product2 = r2 * center2
-    center_product_error = (
-        _product_rounding_bound_scalar(r0, center0, center_product0)
-        + _product_rounding_bound_scalar(r1, center1, center_product1)
-        + _product_rounding_bound_scalar(r2, center2, center_product2)
-    )
+    half_product0 = abs(r0) * half0
+    half_product1 = abs(r1) * half1
+    half_product2 = abs(r2) * half2
 
     center_first = position + center_product0
-    center_error0 = _addition_error(position, center_product0, center_first)
     center_second = center_product1 + center_product2
-    center_error1 = _addition_error(center_product1, center_product2, center_second)
     world_center = center_first + center_second
-    center_error2 = _addition_error(center_first, center_second, world_center)
-    center_error = (
-        center_product_error
-        + abs(center_error0)
-        + abs(center_error1)
-        + abs(center_error2)
-    )
-
-    abs_r0 = abs(r0)
-    abs_r1 = abs(r1)
-    abs_r2 = abs(r2)
-    half_product0 = abs_r0 * half0
-    half_product1 = abs_r1 * half1
-    half_product2 = abs_r2 * half2
-    half_product_error = (
-        _product_rounding_bound_scalar(abs_r0, half0, half_product0)
-        + _product_rounding_bound_scalar(abs_r1, half1, half_product1)
-        + _product_rounding_bound_scalar(abs_r2, half2, half_product2)
-    )
     half_first = half_product0 + half_product1
-    half_error0 = _addition_error(half_product0, half_product1, half_first)
     world_half = half_first + half_product2
-    half_error1 = _addition_error(half_first, half_product2, world_half)
-    half_error = half_product_error + abs(half_error0) + abs(half_error1)
 
+    # A uniform magnitude bound is much cheaper than exact product classification
+    # and TwoSum accumulation, while remaining a rigorous binary64 error bound for
+    # finite non-overflowing inputs. Six multiplications, five inner additions, and
+    # one final center +/- half operation each contribute at most unit roundoff
+    # times a magnitude bounded by this scale; 32 eps is more than twice that
+    # worst-case total. The subnormal term covers underflow in tiny products or
+    # sums, including the few additional roundings involved in evaluating the pad.
+    exact_operations = (
+        (r0 == 0.0 or center0 == 0.0 or abs(r0) == 1.0 or abs(center0) == 1.0)
+        and (r1 == 0.0 or center1 == 0.0 or abs(r1) == 1.0 or abs(center1) == 1.0)
+        and (r2 == 0.0 or center2 == 0.0 or abs(r2) == 1.0 or abs(center2) == 1.0)
+        and (r0 == 0.0 or half0 == 0.0 or abs(r0) == 1.0 or abs(half0) == 1.0)
+        and (r1 == 0.0 or half1 == 0.0 or abs(r1) == 1.0 or abs(half1) == 1.0)
+        and (r2 == 0.0 or half2 == 0.0 or abs(r2) == 1.0 or abs(half2) == 1.0)
+        and _addition_error_value(position, center_product0, center_first) == 0.0
+        and _addition_error_value(center_product1, center_product2, center_second)
+        == 0.0
+        and _addition_error_value(center_first, center_second, world_center) == 0.0
+        and _addition_error_value(half_product0, half_product1, half_first) == 0.0
+        and _addition_error_value(half_first, half_product2, world_half) == 0.0
+    )
     lower_base = world_center - world_half
-    lower_base_error = _addition_error(world_center, -world_half, lower_base)
     upper_base = world_center + world_half
-    upper_base_error = _addition_error(world_center, world_half, upper_base)
-    lower_pad = 4.0 * (center_error + half_error + abs(lower_base_error))
-    upper_pad = 4.0 * (center_error + half_error + abs(upper_base_error))
-    return _outward_lower_scalar(lower_base, lower_pad), _outward_upper_scalar(
-        upper_base, upper_pad
+    exact_operations = exact_operations and (
+        _addition_error_value(world_center, -world_half, lower_base) == 0.0
+        and _addition_error_value(world_center, world_half, upper_base) == 0.0
+    )
+    if exact_operations:
+        return lower_base, upper_base
+
+    scale = (
+        abs(position)
+        + abs(center_product0)
+        + abs(center_product1)
+        + abs(center_product2)
+        + abs(half_product0)
+        + abs(half_product1)
+        + abs(half_product2)
+        + abs(world_center)
+        + abs(world_half)
+    )
+    pad = 32.0 * (_WORLD_AABB_EPSILON * scale + _WORLD_AABB_SUBNORMAL)
+    return nextafter(nextafter(lower_base, -inf) - pad, -inf), nextafter(
+        nextafter(upper_base, inf) + pad, inf
     )
 
 
@@ -1470,23 +1421,18 @@ def _world_aabb_axis_bounds(
 ) -> tuple[Any, Any]:
     """Return outwardly rounded world min/max for one AABB axis.
 
-    The exact containment proof uses forward error analysis rather than a fixed
-    spatial tolerance. Every non-trivially exact multiplication contributes at
-    most eps times its magnitude plus one minimum subnormal. TwoSum recovers
-    the exact rounding error of every addition in this fixed evaluation order,
-    so the accumulated absolute error of the center, half extent, and final
-    center ± half subtraction/addition is a rigorous binary64 error bound for
-    finite non-overflowing inputs. The error-bound arithmetic itself is rounded;
-    multiplying that bound by four before applying it is a conservative way to
-    cover those few additional eps-scale terms, and the conditional nextafter
-    makes the final rounding direction explicit only in lanes whose error bound
-    is nonzero. Exact structural lanes (for example the axis-aligned plane
-    proxy) therefore remain unchanged instead of receiving a large relative pad.
-
-    At ordinary metre-scale robot coordinates the pad is only a few times
-    1e-15 m, over twelve orders of magnitude below the 20 mm safety margin,
-    while still covering floating-point evaluation error of the stored finite
-    model coordinates.
+    The containment proof uses a uniform binary64 magnitude bound rather than a
+    fixed spatial tolerance. The six products, five inner additions, and final
+    center ± half operation each contribute at most unit roundoff times a
+    magnitude bounded by the sum of the absolute operands and intermediate
+    center/half magnitudes. Thirty-two machine epsilons is several times that
+    worst-case total for finite non-overflowing inputs, and the minimum-
+    subnormal term covers underflow as well as the roundings made while
+    evaluating the pad itself. The final explicit nextafter steps make the
+    rounding direction outward. This is looser than exact TwoSum accounting but
+    remains rigorous, and at ordinary metre-scale robot coordinates the pad is
+    only a few times 1e-15 m, over twelve orders of magnitude below the 20 mm
+    safety margin.
     """
     if np.isscalar(position):
         return _world_aabb_axis_bounds_scalar(
@@ -1505,46 +1451,62 @@ def _world_aabb_axis_bounds(
     center_product0 = r0 * center0
     center_product1 = r1 * center1
     center_product2 = r2 * center2
-    center_product_error = (
-        _product_rounding_bound(r0, center0, center_product0)
-        + _product_rounding_bound(r1, center1, center_product1)
-        + _product_rounding_bound(r2, center2, center_product2)
-    )
-
-    center_first = position + center_product0
-    center_error0 = _addition_error(position, center_product0, center_first)
-    center_second = center_product1 + center_product2
-    center_error1 = _addition_error(center_product1, center_product2, center_second)
-    world_center = center_first + center_second
-    center_error2 = _addition_error(center_first, center_second, world_center)
-    center_error = (
-        center_product_error
-        + abs(center_error0)
-        + abs(center_error1)
-        + abs(center_error2)
-    )
-
     half_product0 = abs(r0) * half0
     half_product1 = abs(r1) * half1
     half_product2 = abs(r2) * half2
-    half_product_error = (
-        _product_rounding_bound(abs(r0), half0, half_product0)
-        + _product_rounding_bound(abs(r1), half1, half_product1)
-        + _product_rounding_bound(abs(r2), half2, half_product2)
-    )
-    half_first = half_product0 + half_product1
-    half_error0 = _addition_error(half_product0, half_product1, half_first)
-    world_half = half_first + half_product2
-    half_error1 = _addition_error(half_first, half_product2, world_half)
-    half_error = half_product_error + abs(half_error0) + abs(half_error1)
 
+    center_first = position + center_product0
+    center_second = center_product1 + center_product2
+    world_center = center_first + center_second
+    half_first = half_product0 + half_product1
+    world_half = half_first + half_product2
+
+    # Vector lanes use the same uniform magnitude bound as the scalar path. This
+    # is deliberately looser than TwoSum accounting but still only adds a few
+    # femtometres at metre-scale robot coordinates, far below any safety margin.
     lower_base = world_center - world_half
-    lower_base_error = _addition_error(world_center, -world_half, lower_base)
     upper_base = world_center + world_half
-    upper_base_error = _addition_error(world_center, world_half, upper_base)
-    lower_pad = 4.0 * (center_error + half_error + abs(lower_base_error))
-    upper_pad = 4.0 * (center_error + half_error + abs(upper_base_error))
-    return _outward_lower(lower_base, lower_pad), _outward_upper(upper_base, upper_pad)
+
+    scale = (
+        abs(position)
+        + abs(center_product0)
+        + abs(center_product1)
+        + abs(center_product2)
+        + abs(half_product0)
+        + abs(half_product1)
+        + abs(half_product2)
+        + abs(world_center)
+        + abs(world_half)
+    )
+    pad = 32.0 * (_WORLD_AABB_EPSILON * scale + _WORLD_AABB_SUBNORMAL)
+    lower = np.nextafter(np.nextafter(lower_base, -np.inf) - pad, -np.inf)
+    upper = np.nextafter(np.nextafter(upper_base, np.inf) + pad, np.inf)
+
+    # Axis-aligned structural lanes (notably static plane and frame proxies) are
+    # common and can often be evaluated exactly. Recompute only those few lanes
+    # through the scalar exactness test instead of paying vectorized TwoSum cost
+    # for every rotated link lane.
+    structural = (
+        ((r0 == 0.0) | (abs(r0) == 1.0))
+        & ((r1 == 0.0) | (abs(r1) == 1.0))
+        & ((r2 == 0.0) | (abs(r2) == 1.0))
+    )
+    for lane in np.flatnonzero(structural).tolist():
+        exact_lower, exact_upper = _world_aabb_axis_bounds_scalar(
+            float(position[lane]),
+            float(r0[lane]),
+            float(r1[lane]),
+            float(r2[lane]),
+            float(center0[lane]),
+            float(center1[lane]),
+            float(center2[lane]),
+            float(half0[lane]),
+            float(half1[lane]),
+            float(half2[lane]),
+        )
+        lower[lane] = exact_lower
+        upper[lane] = exact_upper
+    return lower, upper
 
 
 def _world_aabbs(
