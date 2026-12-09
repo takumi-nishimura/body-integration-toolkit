@@ -11,7 +11,7 @@ from bisect import bisect_left
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from itertools import product
-from math import atan2, cos, dist, radians, sin, sqrt
+from math import atan2, cos, dist, isfinite, radians, sin, sqrt
 from pathlib import Path
 from typing import Any, cast
 
@@ -1371,6 +1371,8 @@ def inspect_xarm_batch(
     mirror: XArmMirrorModel,
     targets: Mapping[str, Pose],
     safety_config: XArmSafetyConfig | None,
+    *,
+    clearance_margin_override_m: float | None = None,
 ) -> XArmBatchInspection:
     """Inspect all requested arm targets on one synchronized mirror snapshot.
 
@@ -1535,7 +1537,17 @@ def inspect_xarm_batch(
     budget_reason: str | None = None
     deepest_level = 0
 
-    margin = safety_config.collision_margin_m
+    if clearance_margin_override_m is None:
+        margin = safety_config.collision_margin_m
+    else:
+        margin = float(clearance_margin_override_m)
+    if not isfinite(margin):
+        return batch(
+            "reject",
+            "safety_config_invalid",
+            {"stage": "configuration", "fail_closed": True},
+            {arm_id: "safety_config_invalid" for arm_id in targets},
+        )
     use_full_envelope = safety_config.gripper_motion_model == "full_travel_envelope"
     pairs = geometry_checked.pairs
     pair_count = len(pairs)
@@ -1712,6 +1724,7 @@ def inspect_xarm_batch(
         active_indices: np.ndarray,
         *,
         record_stationary: bool = False,
+        complete_static_scan: bool = False,
     ) -> tuple[
         str,
         np.ndarray,
@@ -2021,6 +2034,18 @@ def inspect_xarm_batch(
                     if any_newly_safe:
                         failed_positions = np.flatnonzero(~broadphase_safe)
 
+            if clearance_margin_override_m is not None:
+                # Axis-aligned world boxes are only a broadphase heuristic here:
+                # their separation can overestimate the true distance of thin,
+                # rotated gripper shells. That is acceptable when the standard
+                # 20 mm margin keeps all operationally relevant pairs inside the
+                # exact-query set, but a lowered escape margin would cull exactly
+                # the pairs whose violation the escape certificate must detect.
+                # Escape certification is rare and latency-bounded, so it pays
+                # for exact narrowphase queries on every active pair instead.
+                broadphase_safe = np.zeros(active_count, dtype=bool)
+                failed_positions = np.arange(active_count, dtype=int)
+
             broadphase_certified = (
                 pair_aabb_distance - pair_envelopes - pair_displacements
             )
@@ -2112,6 +2137,8 @@ def inspect_xarm_batch(
         uncertain_list: list[int] = []
         uncertain_worst = float("inf")
         uncertain_worst_spec: tuple[int, float, float, float] | None = None
+        worst_violation_ev: dict[str, object] | None = None
+        worst_violation_certified = float("inf")
 
         for pair_index, pair_displacement, fallback_env in failed_entries:
             pair = pairs[pair_index]
@@ -2179,7 +2206,7 @@ def inspect_xarm_batch(
 
             certified = distance - envelope - pair_displacement
             if distance <= margin + envelope:
-                violation = _pair_evidence(
+                pair_violation = _pair_evidence(
                     model,
                     pair,
                     distance,
@@ -2188,7 +2215,13 @@ def inspect_xarm_batch(
                     parameters,
                     geom_names=geom_names,
                 )
-                return "violation", empty_indices, None, safe_worst, None
+                if not complete_static_scan:
+                    violation = pair_violation
+                    return "violation", empty_indices, None, safe_worst, None
+                if certified < worst_violation_certified:
+                    worst_violation_certified = certified
+                    worst_violation_ev = pair_violation
+                continue
             if certified <= margin:
                 uncertain_list.append(pair_index)
                 if certified < uncertain_worst:
@@ -2222,6 +2255,19 @@ def inspect_xarm_batch(
                         pair_displacement,
                         "mujoco_geom_distance",
                     )
+
+        if worst_violation_ev is not None:
+            # A zero-motion inspection is one exact configuration, not a swept
+            # cell. Scanning every narrowphase candidate here is what makes the
+            # reported minimum the true aggregate worst pair rather than whichever
+            # violating pair happened to be encountered first. Broadphase-safe
+            # pairs are all above the margin, so they cannot be worse than a
+            # violating pair in this static scan.
+            violation = worst_violation_ev
+            if worst_violation_certified < state.worst_certified_clearance:
+                state.worst_certified_clearance = worst_violation_certified
+                state.worst_pair = worst_violation_ev
+            return "violation", empty_indices, None, safe_worst, None
 
         safe_pair_ev: dict[str, object] | None = None
         if safe_worst_spec is not None:
@@ -2418,7 +2464,11 @@ def inspect_xarm_batch(
 
             status, uncertain_indices, uncertain_ev, safe_worst, safe_pair = (
                 scan_configuration(
-                    center, radius, active_indices, record_stationary=record_stationary
+                    center,
+                    radius,
+                    active_indices,
+                    record_stationary=record_stationary,
+                    complete_static_scan=not moving,
                 )
             )
             if status == "safe":
@@ -2493,6 +2543,24 @@ def inspect_xarm_batch(
         level_cells = next_level_cells
         depth += 1
 
+    # Escape re-certification uses a lowered effective margin whose value comes
+    # from the exact static configuration. The adaptive cell certificate can be
+    # less tight near that boundary, so explicitly probe the target corner before
+    # calling a lowered-margin sweep clear. This keeps the escape comparison
+    # anchored at both ends of the linearly interpolated command rather than only
+    # at aggregate cell bounds.
+    if sweep_status == "safe" and clearance_margin_override_m is not None and moving:
+        if state.configuration_checks >= safety_config.max_configuration_checks:
+            budget_reason = "configuration_check_budget_exhausted"
+            sweep_status = "budget"
+        else:
+            target_parameters = {arm_id: 1.0 for arm_id in moving}
+            corner_status, _, _, _, _ = scan_configuration(
+                target_parameters, zero_radii, all_pair_indices
+            )
+            if corner_status != "safe":
+                sweep_status = corner_status
+
     if sweep_status == "unresolved" and budget_reason is None:
         budget_reason = "sweep_uncertainty_unresolved"
     evaluated_substeps = 1 << deepest_level
@@ -2525,6 +2593,7 @@ def inspect_xarm_batch(
         },
         "hardware_assumptions": hardware_assumptions,
         "collision_margin_m": safety_config.collision_margin_m,
+        "effective_collision_margin_m": margin,
         "configuration_checks": state.configuration_checks,
         "distance_queries": state.distance_queries,
         "minimum_certified_clearance_m": None

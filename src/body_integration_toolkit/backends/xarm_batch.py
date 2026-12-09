@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 import importlib
+from inspect import signature, Parameter
+from math import isfinite
 from typing import Any
 
 import numpy as np
@@ -29,6 +31,17 @@ _SCALABLE_REASONS = frozenset(
 # candidate is verified by a full certification, so correctness never depends
 # on the search, only the fraction's optimality does.
 _SCALING_ITERATIONS = 5
+# Escape certificates may be at most 0.05 mm worse than the already-violating
+# static certificate. The path certificate is conservative because broadphase
+# AABBs and swept-cell displacement bounds do not exactly reproduce the static
+# narrowphase value, so requiring exact equality would reject even zero motion:
+# in the trapped keyboard regression its zero-motion lower bound is about
+# 40 micrometres below the exact static clearance. This tolerance is 0.25% of
+# the 20 mm safety margin, just above that numerical/certification slack. A
+# 1/32 prefix of a full 4 mm inward keyboard step is 0.125 mm in TCP space and
+# measurably deeper than the static pose, so the tolerance cannot be used as
+# permission to penetrate further.
+_ESCAPE_CLEARANCE_TOLERANCE_M = 5e-5
 
 
 def _current_tcp_pose(mirror, arm_id: str) -> Pose:
@@ -142,6 +155,105 @@ def _failure(
     )
 
 
+def _inspection_clear(raw) -> bool:
+    """Return whether one raw inspector result is a complete clear verdict."""
+    clear = _field(raw, "status") == "clear" and not (_field(raw, "reason", "") or "")
+    if clear:
+        arms = _field(raw, "arms") or {}
+        clear = not any((_field(entry, "reason", "") or "") for entry in arms.values())
+    return bool(clear)
+
+
+def _supports_margin_override(inspector) -> bool:
+    """Check the optional production-inspector keyword without invoking it."""
+    try:
+        parameters = signature(inspector).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(
+        parameter.name == "clearance_margin_override_m"
+        or parameter.kind is Parameter.VAR_KEYWORD
+        for parameter in parameters
+    )
+
+
+def _optional_inspection(
+    inspector,
+    mirror,
+    targets,
+    safety_config,
+    *,
+    margin_override_m: float | None = None,
+):
+    """Inspect one optional escape candidate, failing closed on inspector errors."""
+    if margin_override_m is not None and not _supports_margin_override(inspector):
+        return None
+    try:
+        if margin_override_m is None:
+            return inspector(mirror, targets, safety_config)
+        return inspector(
+            mirror,
+            targets,
+            safety_config,
+            clearance_margin_override_m=margin_override_m,
+        )
+    except Exception:  # noqa: BLE001 - an optional candidate is simply not certified.
+        return None
+
+
+def _static_escape_reference(inspector, mirror, currents, safety_config):
+    """Return the exact aggregate static clearance when the current pose violates."""
+    static_raw = _optional_inspection(inspector, mirror, currents, safety_config)
+    if static_raw is None or _field(static_raw, "reason", "") != (
+        "path_clearance_violation"
+    ):
+        return None
+    evidence = dict(_field(static_raw, "evidence", {}) or {})
+    value = evidence.get("minimum_certified_clearance_m")
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not isfinite(value)
+    ):
+        return None
+    return float(value), evidence
+
+
+def _certified_fraction_search(
+    inspector,
+    mirror,
+    currents,
+    targets,
+    safety_config,
+    *,
+    margin_override_m: float | None = None,
+) -> tuple[float, Any | None]:
+    """Find the largest bisection fraction certified by one inspection mode."""
+    low, high = 0.0, 1.0
+    fraction = 0.0
+    certified_raw = None
+    for _ in range(_SCALING_ITERATIONS):
+        mid = 0.5 * (low + high)
+        scaled_targets = {
+            arm_id: _scaled_pose(currents[arm_id], targets[arm_id], mid)
+            for arm_id in targets
+        }
+        candidate = _optional_inspection(
+            inspector,
+            mirror,
+            scaled_targets,
+            safety_config,
+            margin_override_m=margin_override_m,
+        )
+        if candidate is not None and _inspection_clear(candidate):
+            fraction = mid
+            certified_raw = candidate
+            low = mid
+        else:
+            high = mid
+    return fraction, certified_raw
+
+
 def prepare_xarm_batch(
     commands: tuple[ArmCommand, ...],
     mirror,
@@ -202,6 +314,7 @@ def prepare_xarm_batch(
         )
 
     scaling: dict[str, Any] | None = None
+    escape: dict[str, Any] | None = None
     if _field(raw, "reason", "") in _SCALABLE_REASONS:
         # The full motion failed its clearance certificate. Execute the largest
         # certifiable prefix instead of discarding the whole command: every
@@ -210,41 +323,63 @@ def prepare_xarm_batch(
         currents = {arm_id: _current_tcp_pose(mirror, arm_id) for arm_id in targets}
         original_evidence = dict(_field(raw, "evidence", {}) or {})
         original_reason = _field(raw, "reason", "")
-        low, high = 0.0, 1.0
-        fraction = 0.0
-        scaled_raw = None
-        for _ in range(_SCALING_ITERATIONS):
-            mid = 0.5 * (low + high)
-            scaled_targets = {
-                arm_id: _scaled_pose(currents[arm_id], targets[arm_id], mid)
-                for arm_id in targets
-            }
-            try:
-                candidate = inspector(mirror, scaled_targets, safety_config)
-            except Exception:  # noqa: BLE001 - an erroring candidate fails closed.
-                high = mid
-                continue
-            candidate_clear = _field(candidate, "status") == "clear" and not (
-                _field(candidate, "reason", "") or ""
+        static_reference = _static_escape_reference(
+            inspector, mirror, currents, safety_config
+        )
+        if static_reference is None:
+            fraction, scaled_raw = _certified_fraction_search(
+                inspector, mirror, currents, targets, safety_config
             )
-            if candidate_clear:
-                arms = _field(candidate, "arms") or {}
-                candidate_clear = not any(
-                    (_field(entry, "reason", "") or "") for entry in arms.values()
-                )
-            if candidate_clear:
-                fraction = mid
-                scaled_raw = candidate
-                low = mid
+            certificate = "margin_certified"
+            escape_margin = None
+        else:
+            # In violation, the aggregate comparison is the only sound one exposed
+            # by the sweep inspector: it certifies one worst clearance over all
+            # collision pairs, not a per-pair map. Re-certifying the path with the
+            # effective margin set just below that aggregate static minimum proves
+            # that every pair on every swept cell stays no worse within tolerance.
+            static_clearance, static_evidence = static_reference
+            escape_margin = static_clearance - _ESCAPE_CLEARANCE_TOLERANCE_M
+            full_escape = _optional_inspection(
+                inspector,
+                mirror,
+                targets,
+                safety_config,
+                margin_override_m=escape_margin,
+            )
+            if full_escape is not None and _inspection_clear(full_escape):
+                fraction, scaled_raw = 1.0, full_escape
             else:
-                high = mid
+                fraction, scaled_raw = _certified_fraction_search(
+                    inspector,
+                    mirror,
+                    currents,
+                    targets,
+                    safety_config,
+                    margin_override_m=escape_margin,
+                )
+            certificate = "escape_non_worsening"
+            if scaled_raw is not None:
+                escape = {
+                    "kind": "non_worsening",
+                    "comparison": "aggregate_minimum",
+                    "static_certified_clearance_m": static_clearance,
+                    "tolerance_m": _ESCAPE_CLEARANCE_TOLERANCE_M,
+                    "escape_margin_m": escape_margin,
+                    "static_collision_pair": static_evidence.get("collision_pair"),
+                    "standard_reason": original_reason,
+                    "standard_collision_pair": original_evidence.get("collision_pair"),
+                }
         scaling = {
             "original_reason": original_reason,
             "original_evidence": original_evidence,
             "fraction": fraction,
             "iterations": _SCALING_ITERATIONS,
             "search": "bisection_tcp_interpolation",
+            "certificate": certificate,
         }
+        if escape_margin is not None:
+            scaling["escape_margin_m"] = escape_margin
         if scaled_raw is not None:
             raw = scaled_raw
 
@@ -291,6 +426,18 @@ def prepare_xarm_batch(
     if scaling is not None:
         evidence["motion_scaling"] = scaling
     clear = status == "clear" and not batch_reason and not any(reasons.values())
+    if clear:
+        if escape is None:
+            evidence["acceptance"] = {"kind": "margin_certified"}
+        else:
+            escape["path_certified_clearance_m"] = batch_evidence.get(
+                "minimum_certified_clearance_m"
+            )
+            evidence["escape_acceptance"] = escape
+            evidence["acceptance"] = {
+                "kind": "escape_non_worsening",
+                "margin_certified": False,
+            }
     if clear:
         for arm_id, values in joints.items():
             if len(values) != 7 or not np.all(np.isfinite(values)):
