@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 from dataclasses import replace
 from typing import cast
 
+from scipy.spatial.transform import Rotation
+
 from body_integration_toolkit.backends.xarm_model import (
     XArmMirrorModel,
     inspect_xarm_batch,
+    solve_xarm_tcp_ik,
 )
 from body_integration_toolkit.bodies.hand import xarm_ctrl_for_opening
 from body_integration_toolkit.contracts import ArmCommand, Pose
@@ -115,6 +119,63 @@ def _tcp_target(pose: Pose, dy: float) -> Pose:
     return Pose((x, y + dy, z), pose.quaternion_xyzw)
 
 
+def _joint_path_endpoints(mirror: XArmMirrorModel, targets: dict[str, Pose]):
+    initial = {}
+    final = {}
+    for arm_id, target in targets.items():
+        binding = mirror.arms[arm_id]
+        initial[arm_id] = mirror.data.qpos[binding.qpos].astype(float).copy()
+        assert solve_xarm_tcp_ik(mirror.model, mirror.data, mirror._ik, binding, target)
+        final[arm_id] = mirror._ik.qpos[binding.qpos].astype(float).copy()
+    return initial, final
+
+
+def _pose_for_joint_positions(
+    mirror: XArmMirrorModel, joint_positions: dict[str, np.ndarray]
+) -> dict[str, Pose]:
+    data = mujoco.MjData(mirror.model)
+    data.qpos[:] = mirror.data.qpos
+    for arm_id, values in joint_positions.items():
+        data.qpos[mirror.arms[arm_id].qpos] = values
+    mujoco.mj_forward(mirror.model, data)
+    poses = {}
+    for arm_id in joint_positions:
+        binding = mirror.arms[arm_id]
+        rotation = Rotation.from_matrix(data.site_xmat[binding.tcp].reshape(3, 3))
+        px, py, pz = (float(v) for v in data.site_xpos[binding.tcp])
+        qx, qy, qz, qw = (float(v) for v in rotation.as_quat())
+        poses[arm_id] = Pose((px, py, pz), (qx, qy, qz, qw))
+    return poses
+
+
+def _dual_retreat_setup(sim):
+    observed = sim.observe()
+    targets = {
+        "left_arm": _tcp_target(observed["left_arm"].pose, 0.004),
+        "right_arm": _tcp_target(observed["right_arm"].pose, -0.004),
+    }
+    commands = (
+        ArmCommand("left_arm", targets["left_arm"], 1),
+        ArmCommand("right_arm", targets["right_arm"], 2),
+    )
+    return targets, commands
+
+
+def _accepted_dual_scaling(sim):
+    targets, commands = _dual_retreat_setup(sim)
+    batch = sim.send_batch(commands)
+    assert len(batch.results) == 2
+    assert all(result.outcome == "accepted" for result in batch.results)
+    scaling = _prediction(batch.results[0])["motion_scaling"]
+    return targets, batch, scaling
+
+
+def _assert_same_pose(actual: Pose, expected: Pose) -> None:
+    np.testing.assert_allclose(actual.position, expected.position, rtol=0.0, atol=2e-9)
+    alignment = abs(float(np.dot(actual.quaternion_xyzw, expected.quaternion_xyzw)))
+    assert alignment == pytest.approx(1.0, abs=1e-9)
+
+
 def _send_tcp(sim, arm_id: str, dy: float):
     pose = sim.observe()[arm_id].pose
     batch = sim.send_batch((ArmCommand(arm_id, _tcp_target(pose, dy), 1),))
@@ -170,6 +231,168 @@ def test_trapped_retreat_is_escape_accepted_and_executes(trapped_sim):
     trapped_sim.advance(2_000_000_000)
     after = trapped_sim.observe()["left_arm"].pose.position[1]
     assert after > before + 0.005
+
+
+def test_joint_space_prefix_accepted_target_matches_forward_kinematics(trapped_sim):
+    mirror = cast(XArmMirrorModel, trapped_sim._safety_mirror)
+    targets, _ = _dual_retreat_setup(trapped_sim)
+    initial, final = _joint_path_endpoints(mirror, targets)
+
+    _, batch, scaling = _accepted_dual_scaling(trapped_sim)
+
+    assert scaling["original_reason"] == "path_clearance_violation"
+    assert scaling["fraction_space"] == "joint_linear"
+    assert scaling["search"] == "bisection_joint_interpolation"
+    fraction = float(scaling["fraction"])
+    scaled_joints = {
+        arm_id: initial[arm_id] + fraction * (final[arm_id] - initial[arm_id])
+        for arm_id in targets
+    }
+    expected = _pose_for_joint_positions(mirror, scaled_joints)
+    for result in batch.results:
+        assert result.send_result is not None
+        assert result.send_result.accepted_target is not None
+        _assert_same_pose(
+            result.send_result.accepted_target, expected[result.target_id]
+        )
+        bounds = _escape_safety().tcp_bounds_m[result.target_id]
+        assert not bounds.violations(result.send_result.accepted_target.position)
+
+
+def test_joint_space_prefix_is_clear_in_cold_independent_certifier(trapped_sim):
+    from body_integration_toolkit.backends.xarm_model import (
+        XArmBatchCertificationSession,
+    )
+
+    mirror = cast(XArmMirrorModel, trapped_sim._safety_mirror)
+    targets, _, scaling = _accepted_dual_scaling(trapped_sim)
+
+    session = XArmBatchCertificationSession(mirror, targets, _escape_safety())
+    verification = session.inspect_prefix(
+        float(scaling["fraction"]),
+        clearance_margin_override_m=float(scaling["escape_margin_m"]),
+    )
+
+    assert verification.status == "clear"
+    assert verification.reason == ""
+
+
+def test_zero_motion_last_ulp_uncertainty_is_fail_closed(trapped_sim, monkeypatch):
+    from body_integration_toolkit.backends import xarm_model
+    from body_integration_toolkit.backends.xarm_model import (
+        XArmBatchCertificationSession,
+        prepare_safety_geometry,
+    )
+
+    mirror = cast(XArmMirrorModel, trapped_sim._safety_mirror)
+    targets = {
+        arm_id: trapped_sim.observe()[arm_id].pose
+        for arm_id in ("left_arm", "right_arm")
+    }
+    margin = 0.026992487989397733
+    envelope = 0.003344831886961429
+    distance = 0.030337319876359164
+    assert distance > margin + envelope
+    assert distance - envelope == margin
+
+    geometry = prepare_safety_geometry(mirror)
+    pair_index = next(
+        index
+        for index, pair in enumerate(geometry.pairs)
+        if mirror.model.geom(pair.geom1).name == "left_arm/gripper/left_finger_pad_2"
+        and mirror.model.geom(pair.geom2).name == "right_arm/gripper/left_finger_pad_2"
+    )
+    safety = replace(_escape_safety(), collision_margin_m=margin)
+    session = XArmBatchCertificationSession(mirror, targets, safety)
+    session._exact_pair_cache[(pair_index, 0.0, 0.0)] = (distance, envelope)
+
+    def far_distance(model, data, geom1, geom2, distmax, fromto):
+        fromto[:] = (0.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+        return 1.0
+
+    monkeypatch.setattr(xarm_model.mj, "mj_geomDistance", far_distance)
+    inspection = session.inspect_zero_motion()
+
+    assert inspection.status == "reject"
+    assert inspection.reason == "path_clearance_violation"
+    collision = cast(dict[str, object], inspection.evidence["collision_pair"])
+    assert collision["certified_clearance_m"] == pytest.approx(margin)
+
+
+def test_joint_prefix_endpoint_workspace_bounds_are_fail_closed(monkeypatch):
+    from body_integration_toolkit.backends.xarm_model import (
+        XArmBatchCertificationSession,
+    )
+
+    with prepared_mujoco_backend(
+        dual_xarm7_arms(gripper=XARM7_GRIPPER),
+        XARM7_ASSETS,
+        batch_safety_config=_escape_safety(),
+    ) as sim:
+        targets = {
+            arm_id: sim.observe()[arm_id].pose for arm_id in ("left_arm", "right_arm")
+        }
+        session = XArmBatchCertificationSession(
+            cast(XArmMirrorModel, sim._safety_mirror), targets, _escape_safety()
+        )
+        outside_poses = dict(targets)
+        outside_poses["left_arm"] = Pose(
+            (10.0, 0.0, 0.0), targets["left_arm"].quaternion_xyzw
+        )
+        monkeypatch.setattr(
+            session, "tcp_poses_at_fraction", lambda fraction: outside_poses
+        )
+
+        inspection = session.inspect_prefix(0.5)
+
+    assert inspection.status == "reject"
+    assert inspection.reason == "tcp_outside_workspace_bounds"
+    assert inspection.arms["left_arm"].reason == "tcp_outside_workspace_bounds"
+    assert inspection.arms["right_arm"].reason == "batch_rejected_by_other_arm"
+
+
+def test_nested_certification_cache_is_scoped_to_target_and_snapshot(trapped_sim):
+    from body_integration_toolkit.backends.xarm_model import (
+        XArmBatchCertificationSession,
+    )
+
+    mirror = cast(XArmMirrorModel, trapped_sim._safety_mirror)
+    targets, _ = _dual_retreat_setup(trapped_sim)
+    first = XArmBatchCertificationSession(mirror, targets, _escape_safety())
+    first.inspect_prefix(0.5)
+    assert first._exact_pair_cache
+    assert first._geom_aabb_cache
+
+    changed_target = dict(targets)
+    changed_target["left_arm"] = _tcp_target(targets["left_arm"], 0.001)
+    second = XArmBatchCertificationSession(mirror, changed_target, _escape_safety())
+    assert second._exact_pair_cache == {}
+    assert second._geom_aabb_cache == {}
+
+    binding = mirror.arms["right_arm"]
+    changed_qpos = mirror.data.qpos.copy()
+    changed_qpos[int(binding.qpos[0])] += 0.001
+    original_qpos = mirror.data.qpos.copy()
+    try:
+        mirror.data.qpos[:] = changed_qpos
+        mujoco.mj_forward(mirror.model, mirror.data)
+        stale = first.inspect_prefix(0.5)
+    finally:
+        mirror.data.qpos[:] = original_qpos
+        mujoco.mj_forward(mirror.model, mirror.data)
+
+    assert stale.status == "reject"
+    assert stale.reason == "certification_snapshot_invalid"
+
+
+def test_dual_arm_joint_prefix_retreat_fraction_and_workload_improve(trapped_sim):
+    _, _, scaling = _accepted_dual_scaling(trapped_sim)
+
+    assert scaling["fraction_space"] == "joint_linear"
+    assert float(scaling["fraction"]) >= 0.125
+    workload = scaling["certification_workload"]
+    assert workload["configuration_checks"] < 418
+    assert workload["distance_queries"] < 1740
 
 
 def test_trapped_deeper_motion_remains_rejected(trapped_sim):

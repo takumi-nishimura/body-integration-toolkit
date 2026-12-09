@@ -29,6 +29,13 @@ _SCALABLE_REASONS = frozenset(
         "ik_no_convergence",
     }
 )
+_JOINT_SPACE_SCALABLE_REASONS = frozenset(
+    {
+        "path_clearance_violation",
+        "sweep_uncertainty_unresolved",
+        "configuration_check_budget_exhausted",
+    }
+)
 # Bisection iterations for the largest certifiable motion fraction. Five
 # iterations resolve the fraction to 1/32 of the commanded displacement; every
 # candidate is verified by a full certification, so correctness never depends
@@ -204,9 +211,8 @@ def _optional_inspection(
         return None
 
 
-def _static_escape_reference(inspector, mirror, currents, safety_config):
-    """Return the exact aggregate static clearance when the current pose violates."""
-    static_raw = _optional_inspection(inspector, mirror, currents, safety_config)
+def _static_reference_from_inspection(static_raw):
+    """Extract the exact aggregate static clearance from one zero-motion verdict."""
     if static_raw is None or _field(static_raw, "reason", "") != (
         "path_clearance_violation"
     ):
@@ -220,6 +226,27 @@ def _static_escape_reference(inspector, mirror, currents, safety_config):
     ):
         return None
     return float(value), evidence
+
+
+def _static_escape_reference(inspector, mirror, currents, safety_config):
+    """Return the exact aggregate static clearance when the current pose violates."""
+    static_raw = _optional_inspection(inspector, mirror, currents, safety_config)
+    return _static_reference_from_inspection(static_raw)
+
+
+def _joint_prefix_search(
+    session,
+    *,
+    margin_override_m: float | None = None,
+) -> tuple[float, Any | None]:
+    """Run the session-owned nested bisection, with failure meaning no certificate."""
+    try:
+        return session.search_joint_prefix(
+            iterations=_SCALING_ITERATIONS,
+            clearance_margin_override_m=margin_override_m,
+        )
+    except Exception:  # noqa: BLE001 - an uncertified candidate is simply not executed.
+        return 0.0, None
 
 
 def _certified_fraction_search(
@@ -304,8 +331,16 @@ def prepare_xarm_batch(
             },
         )
     targets = {command.target_id: command.target for command in commands}
+    certification_session = None
     try:
-        raw = inspector(mirror, targets, safety_config)
+        if inspector is production_inspector:
+            from . import xarm_model
+
+            raw, certification_session = xarm_model.inspect_xarm_batch_with_session(
+                mirror, targets, safety_config
+            )
+        else:
+            raw = inspector(mirror, targets, safety_config)
     except Exception as exc:  # noqa: BLE001 - geometry failure must fail closed.
         return _failure(
             commands,
@@ -326,13 +361,29 @@ def prepare_xarm_batch(
         currents = {arm_id: _current_tcp_pose(mirror, arm_id) for arm_id in targets}
         original_evidence = dict(_field(raw, "evidence", {}) or {})
         original_reason = _field(raw, "reason", "")
-        static_reference = _static_escape_reference(
-            inspector, mirror, currents, safety_config
+        use_joint_space = (
+            original_reason in _JOINT_SPACE_SCALABLE_REASONS
+            and certification_session is not None
+            and certification_session.has_joint_endpoints()
         )
-        if static_reference is None:
-            fraction, scaled_raw = _certified_fraction_search(
-                inspector, mirror, currents, targets, safety_config
+        if use_joint_space:
+            assert certification_session is not None
+            try:
+                zero_motion = certification_session.inspect_zero_motion()
+            except Exception:  # noqa: BLE001 - no static reference is certified.
+                zero_motion = None
+            static_reference = _static_reference_from_inspection(zero_motion)
+        else:
+            static_reference = _static_escape_reference(
+                inspector, mirror, currents, safety_config
             )
+        if static_reference is None:
+            if use_joint_space:
+                fraction, scaled_raw = _joint_prefix_search(certification_session)
+            else:
+                fraction, scaled_raw = _certified_fraction_search(
+                    inspector, mirror, currents, targets, safety_config
+                )
             certificate = "margin_certified"
             escape_margin = None
         else:
@@ -343,15 +394,28 @@ def prepare_xarm_batch(
             # that every pair on every swept cell stays no worse within tolerance.
             static_clearance, static_evidence = static_reference
             escape_margin = static_clearance - _ESCAPE_CLEARANCE_TOLERANCE_M
-            full_escape = _optional_inspection(
-                inspector,
-                mirror,
-                targets,
-                safety_config,
-                margin_override_m=escape_margin,
-            )
+            if use_joint_space:
+                assert certification_session is not None
+                try:
+                    full_escape = certification_session.inspect_prefix(
+                        1.0, clearance_margin_override_m=escape_margin
+                    )
+                except Exception:  # noqa: BLE001 - the full escape is not certified.
+                    full_escape = None
+            else:
+                full_escape = _optional_inspection(
+                    inspector,
+                    mirror,
+                    targets,
+                    safety_config,
+                    margin_override_m=escape_margin,
+                )
             if full_escape is not None and _inspection_clear(full_escape):
                 fraction, scaled_raw = 1.0, full_escape
+            elif use_joint_space:
+                fraction, scaled_raw = _joint_prefix_search(
+                    certification_session, margin_override_m=escape_margin
+                )
             else:
                 fraction, scaled_raw = _certified_fraction_search(
                     inspector,
@@ -373,14 +437,25 @@ def prepare_xarm_batch(
                     "standard_reason": original_reason,
                     "standard_collision_pair": original_evidence.get("collision_pair"),
                 }
+        fraction_space = "joint_linear" if use_joint_space else "cartesian_tcp"
         scaling = {
             "original_reason": original_reason,
             "original_evidence": original_evidence,
             "fraction": fraction,
             "iterations": _SCALING_ITERATIONS,
-            "search": "bisection_tcp_interpolation",
+            "search": "bisection_joint_interpolation"
+            if use_joint_space
+            else "bisection_tcp_interpolation",
+            "fraction_space": fraction_space,
             "certificate": certificate,
         }
+        if use_joint_space:
+            assert certification_session is not None
+            scaling["certification_workload"] = certification_session.workload()
+            scaling["nested_certification"] = {
+                "session": "single_mirror_snapshot_target_endpoint",
+                "cache_scope": "current_batch_only",
+            }
         if escape_margin is not None:
             scaling["escape_margin_m"] = escape_margin
         if scaled_raw is not None:
@@ -458,12 +533,28 @@ def prepare_xarm_batch(
         executed = None
         if scaling is not None:
             scaling_fraction = float(scaling["fraction"])
-            executed = {
-                arm_id: _scaled_pose(
-                    currents[arm_id], targets[arm_id], scaling_fraction
-                )
-                for arm_id in targets
-            }
+            if scaling.get("fraction_space") == "joint_linear":
+                assert certification_session is not None
+                executed = certification_session.tcp_poses_at_fraction(scaling_fraction)
+                if set(executed) != set(targets):
+                    return _failure(
+                        commands,
+                        "batch_geometry_invalid",
+                        {
+                            **evidence,
+                            "error": {
+                                "type": "ValueError",
+                                "message": "joint-space prefix forward kinematics incomplete",
+                            },
+                        },
+                    )
+            else:
+                executed = {
+                    arm_id: _scaled_pose(
+                        currents[arm_id], targets[arm_id], scaling_fraction
+                    )
+                    for arm_id in targets
+                }
         return XArmBatchPreparation(True, "", evidence, joints, (), executed)
 
     reason = batch_reason or ("" if status == "clear" else status) or "batch_rejected"

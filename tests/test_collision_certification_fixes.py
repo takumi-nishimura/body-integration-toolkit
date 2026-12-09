@@ -179,6 +179,8 @@ def test_ik_reach_boundary_executes_certified_prefix_instead_of_latching():
     prediction = result.evidence["batch_inspection"]
     scaling = prediction["motion_scaling"]
     assert scaling["original_reason"] == "ik_no_convergence"
+    assert scaling["fraction_space"] == "cartesian_tcp"
+    assert scaling["search"] == "bisection_tcp_interpolation"
     assert 0.0 < scaling["fraction"] < 1.0
 
 
@@ -202,6 +204,7 @@ def test_workspace_boundary_executes_certified_prefix_instead_of_rejecting():
         "collision_model": "not_evaluated_after_cheap_reject",
     }
     assert scaling["search"] == "bisection_tcp_interpolation"
+    assert scaling["fraction_space"] == "cartesian_tcp"
     assert 0.0 < scaling["fraction"] < 1.0
     expected_x = x + 4.0 * scaling["fraction"]
     assert result.accepted_target.position[0] == pytest.approx(expected_x)
