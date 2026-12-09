@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from contextlib import ExitStack, closing
 from dataclasses import asdict
+from math import isfinite
 from pathlib import Path
 from time import monotonic_ns, sleep
 
@@ -144,7 +146,7 @@ class _ReferencePlayback:
 
 
 def _feedback_reason(reason: str) -> str:
-    compact = reason.removeprefix("send_rejected:")
+    compact = reason.removeprefix("send_rejected:").removeprefix("send_not_sent:")
     if compact == "ik_no_convergence":
         return "unreachable target"
     if compact == "batch_rejected_by_other_arm":
@@ -152,27 +154,198 @@ def _feedback_reason(reason: str) -> str:
     return compact
 
 
+def _mapping(value) -> Mapping:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _finite_number(value) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if isfinite(value) else None
+
+
+def _evidence_prediction(result: Mapping) -> Mapping:
+    """Return collision prediction evidence across the sim and hardware layouts."""
+    evidence = _mapping(result.get("evidence"))
+    guard = _mapping(evidence.get("collision_guard"))
+    prediction = guard.get("prediction")
+    if isinstance(prediction, Mapping):
+        return prediction
+    inspection = evidence.get("batch_inspection")
+    if isinstance(inspection, Mapping):
+        return inspection
+    return guard if "batch" in guard else {}
+
+
+def _prediction_batch(prediction: Mapping) -> Mapping:
+    batch = prediction.get("batch")
+    if isinstance(batch, Mapping):
+        return batch
+    # Unit tests and older recordings may store the batch evidence directly.
+    if any(
+        key in prediction
+        for key in (
+            "collision_pair",
+            "worst_pair",
+            "collision_model",
+            "minimum_certified_clearance_m",
+        )
+    ):
+        return prediction
+    return {}
+
+
+def _prediction_scaling(prediction: Mapping) -> Mapping:
+    scaling = prediction.get("motion_scaling")
+    if isinstance(scaling, Mapping):
+        return scaling
+    return _mapping(_prediction_batch(prediction).get("motion_scaling"))
+
+
+def _prediction_escape(prediction: Mapping) -> Mapping:
+    escape = prediction.get("escape_acceptance")
+    if isinstance(escape, Mapping):
+        return escape
+    return _mapping(_prediction_batch(prediction).get("escape_acceptance"))
+
+
+def _closest_pair(prediction: Mapping) -> Mapping:
+    batch = _prediction_batch(prediction)
+    for key in ("collision_pair", "worst_pair"):
+        pair = batch.get(key)
+        if isinstance(pair, Mapping):
+            return pair
+    return {}
+
+
+def _target_reason(target: Mapping, result: Mapping, decision: Mapping) -> str:
+    sent = target.get("command")
+    reason = decision["reason"] if decision.get("status") == "HOLD" else ""
+    if result and result.get("outcome") not in (None, "accepted"):
+        reason = result.get("reason") or result["outcome"]
+    elif isinstance(sent, Mapping) and sent.get("accepted_target") is None:
+        reason = sent.get("reason") or "send_unconfirmed"
+    return str(reason or "")
+
+
+def _compact_reason(reason: str) -> str:
+    return reason.removeprefix("send_rejected:").removeprefix("send_not_sent:")
+
+
+_WALL_REASONS = frozenset(
+    {
+        "path_clearance_violation",
+        "tcp_outside_workspace_bounds",
+        "sweep_uncertainty_unresolved",
+        "configuration_check_budget_exhausted",
+        "batch_rejected_by_other_arm",
+    }
+)
+
+
+def _arm_status(target: Mapping, prediction: Mapping, reason: str) -> str:
+    compact = _compact_reason(reason)
+    # Specific causes are more useful than the bare latch state. In particular,
+    # an unreachable target normally latches, but the operator needs to know
+    # that the cause was an IK limit rather than a generic HOLD.
+    if "ik_no_convergence" in compact:
+        return "IK_LIMIT"
+    if compact in _WALL_REASONS:
+        return "WALL"
+    escape = _prediction_escape(prediction)
+    acceptance = _mapping(prediction.get("acceptance"))
+    if escape or acceptance.get("kind") == "escape_non_worsening":
+        return "ESCAPE"
+    fraction = _finite_number(_prediction_scaling(prediction).get("fraction"))
+    if fraction is not None and fraction < 1.0:
+        return "SCALED"
+    lifecycle = _mapping(target.get("lifecycle"))
+    if lifecycle.get("state_after") == "HOLD":
+        return "HOLD"
+    return "OK"
+
+
+def _evidence_details(status: str, prediction: Mapping) -> str:
+    details = [status]
+    batch = _prediction_batch(prediction)
+    pair = _closest_pair(prediction)
+    distance = _finite_number(pair.get("distance_m"))
+    if distance is not None:
+        details.append(f"d={1000 * distance:.1f}mm")
+    clearance = _finite_number(pair.get("certified_clearance_m"))
+    if clearance is None:
+        clearance = _finite_number(batch.get("minimum_certified_clearance_m"))
+    if clearance is not None:
+        details.append(f"clear={1000 * clearance:.1f}mm")
+    geom1, geom2 = pair.get("geom1"), pair.get("geom2")
+    if isinstance(geom1, str) and geom1 and isinstance(geom2, str) and geom2:
+        details.append(f"{geom1}<>{geom2}")
+    model = _mapping(batch.get("collision_model")).get("gripper_motion_model")
+    if not isinstance(model, str) or not model:
+        fallback = batch.get("gripper_motion_model")
+        model = fallback if isinstance(fallback, str) else ""
+    if model:
+        details.append(f"grip={model}")
+    return " ".join(details)
+
+
 def _feedback(targets: dict) -> tuple[list[str], str]:
     blocked, lines = [], []
     for arm, target in targets.items():
-        sent = target["command"]
-        result = target.get("command_result") or {}
-        decision = target.get("decision") or {}
-        reason = decision["reason"] if decision.get("status") == "HOLD" else ""
-        if result and result.get("outcome") not in (None, "accepted"):
-            reason = result.get("reason") or result["outcome"]
-        elif sent is not None and sent["accepted_target"] is None:
-            reason = sent["reason"] or "send_unconfirmed"
-        if reason:
+        result = _mapping(target.get("command_result"))
+        decision = _mapping(target.get("decision"))
+        lifecycle = _mapping(target.get("lifecycle"))
+        reason = _target_reason(target, result, decision)
+        state_after = lifecycle.get("state_after")
+        # Real records always carry lifecycle state. The decision-status fallback
+        # only keeps older unit fixtures interpretable; it cannot turn an
+        # operational rejection with lifecycle RUNNING into a HOLD banner.
+        latched = state_after == "HOLD" or (
+            state_after is None and decision.get("status") == "HOLD"
+        )
+        if latched:
             blocked.append(arm)
-            compact = reason.removeprefix("send_rejected:")
-            lines.append(f"{arm}: {_feedback_reason(reason)} ({compact})")
+        prediction = _evidence_prediction(result)
+        status = _arm_status(target, prediction, reason)
+        details = _evidence_details(status, prediction)
+        if reason:
+            compact = _compact_reason(reason)
+            lines.append(f"{arm}: {_feedback_reason(reason)} ({compact}) [{details}]")
         else:
             xyz = target["after"]["pose"]["position"]
-            lines.append(f"{arm} ({xyz[0]:.3f}, {xyz[1]:.3f}, {xyz[2]:.3f}) m")
+            lines.append(
+                f"{arm} ({xyz[0]:.3f}, {xyz[1]:.3f}, {xyz[2]:.3f}) m [{details}]"
+            )
     if blocked:
         lines.insert(0, "HOLD - release motion keys, then press Enter to rearm")
     return blocked, "\n".join(lines)
+
+
+def _closest_pair_overlay(targets: dict) -> dict | None:
+    """Select the most constrained certified pair across per-arm evidence copies."""
+    best = None
+    best_key = None
+    for target in targets.values():
+        prediction = _evidence_prediction(_mapping(target.get("command_result")))
+        batch = _prediction_batch(prediction)
+        pair = _closest_pair(prediction)
+        if not pair:
+            continue
+        distance = _finite_number(pair.get("distance_m"))
+        clearance = _finite_number(pair.get("certified_clearance_m"))
+        if clearance is None:
+            clearance = _finite_number(batch.get("minimum_certified_clearance_m"))
+        key = (
+            clearance if clearance is not None else float("inf"),
+            distance if distance is not None else float("inf"),
+        )
+        if best_key is None or key < best_key:
+            selected = dict(pair)
+            if clearance is not None:
+                selected["certified_clearance_m"] = clearance
+            best = selected
+            best_key = key
+    return best
 
 
 def _stop_reason(key: str, started: bool) -> tuple[str, str]:
@@ -523,6 +696,9 @@ def run_keyboard(
                 writer.append(record, rgb_images=images)
                 raise_if_control_fault(record)
                 blocked, feedback = _feedback(record["targets"])
+                set_closest_pair = getattr(window, "set_closest_pair", None)
+                if callable(set_closest_pair):
+                    set_closest_pair(_closest_pair_overlay(record["targets"]))
                 if blocked and reference is not None:
                     reference.paused = True
                 now = monotonic_ns()

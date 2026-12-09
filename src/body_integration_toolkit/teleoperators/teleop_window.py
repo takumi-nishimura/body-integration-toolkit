@@ -6,7 +6,7 @@ import sys
 from contextlib import ExitStack
 from copy import copy
 from itertools import product
-from math import cos, radians, sin, tan
+from math import cos, isfinite, radians, sin, tan
 from textwrap import wrap
 from threading import current_thread, main_thread
 from types import ModuleType
@@ -289,6 +289,40 @@ def _head_guides(scene, data, camera_ids, label: str) -> None:
     scene.ngeom += 1
 
 
+def _geom_id(model, name) -> int | None:
+    if not isinstance(name, str) or not name:
+        return None
+    geom_id = mj.mj_name2id(model, mj.mjtObj.mjOBJ_GEOM, name)
+    return geom_id if geom_id >= 0 else None
+
+
+def _closest_pair_points(model, data, pair: dict):
+    """Compute the live witness points for a certified pair identified by name."""
+    geom1 = _geom_id(model, pair.get("geom1"))
+    geom2 = _geom_id(model, pair.get("geom2"))
+    if geom1 is None or geom2 is None:
+        return None
+    fromto = np.zeros(6)
+    try:
+        distance = float(mj.mj_geomDistance(model, data, geom1, geom2, 0.5, fromto))
+    except Exception:  # noqa: BLE001 - an unsupported pair simply has no overlay.
+        return None
+    if not isfinite(distance) or not np.all(np.isfinite(fromto)):
+        return None
+    return fromto[:3].copy(), fromto[3:].copy(), distance
+
+
+def _distance_band_color(distance: float, margin: float) -> np.ndarray:
+    # The certified clearance also includes gripper envelopes. For the visual
+    # band, raw physical distance is easier to interpret: red inside the nominal
+    # margin, amber within one additional margin, green beyond that.
+    if distance <= margin:
+        return np.array((1.00, 0.08, 0.03, 0.95), dtype=np.float32)
+    if distance <= 2 * margin:
+        return np.array((1.00, 0.72, 0.05, 0.90), dtype=np.float32)
+    return np.array((0.20, 0.95, 0.28, 0.85), dtype=np.float32)
+
+
 def _label(rect, text, background, context) -> None:
     mj.mjr_label(
         rect, mj.mjtFont.mjFONT_NORMAL, text, *background, 1, 0.94, 0.97, 0.98, context
@@ -328,6 +362,11 @@ class TeleopWindow:
             for side in ("center", "left", "right")
         ]
         self._boxes, corners = _workspace_boxes(safety)
+        margin = (
+            getattr(safety, "collision_margin_m", 0.02) if safety is not None else 0.02
+        )
+        self._distance_margin = margin if isfinite(margin) and margin > 0 else 0.02
+        self._closest_pair: dict | None = None
         self._home = _overview_camera(self._model, self._data, self._head_ids, corners)
         self._views = [("1 Overview", copy(self._home))]
         for title, cam_id in zip(
@@ -508,6 +547,36 @@ class TeleopWindow:
         )
         return states
 
+    def set_closest_pair(self, pair: dict | None) -> None:
+        """Update the certified closest-pair overlay consumed by the next draw."""
+        self._closest_pair = dict(pair) if pair else None
+
+    def _draw_closest_pair(self) -> None:
+        pair = self._closest_pair
+        if pair is None or self._scene.ngeom >= self._scene.maxgeom:
+            return
+        found = _closest_pair_points(self._model, self._data, pair)
+        if found is None:
+            return
+        first, second, measured = found
+        distance = pair.get("distance_m")
+        if not isinstance(distance, (int, float)) or not isfinite(distance):
+            distance = measured
+        geom = self._scene.geoms[self._scene.ngeom]
+        midpoint = (first + second) / 2
+        mj.mjv_initGeom(
+            geom,
+            mj.mjtGeom.mjGEOM_LINE,
+            np.zeros(3),
+            midpoint,
+            _IDENTITY,
+            _distance_band_color(float(distance), self._distance_margin),
+        )
+        mj.mjv_connector(geom, mj.mjtGeom.mjGEOM_LINE, 0.004, first, second)
+        geom.category = mj.mjtCatBit.mjCAT_DECOR
+        geom.emission = 0.55
+        self._scene.ngeom += 1
+
     def draw(self, status_text: str) -> None:
         """Render the current physics state and controls into the desktop framebuffer."""
         window = self._window
@@ -559,6 +628,7 @@ class TeleopWindow:
                     geom.category = mj.mjtCatBit.mjCAT_DECOR
                     geom.emission = 0.35
                     self._scene.ngeom += 1
+                self._draw_closest_pair()
                 self._overview_panel = viewport, width, height
             mj.mjr_render(viewport, self._scene, ctx)
             _label(bar, title, _HEADER, ctx)
