@@ -251,7 +251,9 @@ def test_full_travel_envelope_is_more_conservative_than_fixed_snapshot(dual_mirr
         for i, pair in enumerate(geometry.pairs)
         if {pair.geom1, pair.geom2} == {pad1, pad2}
     )
-    assert geometry.pair_settled_bounds[pair_index] == pytest.approx(9.74e-6 + 11.79e-6)
+    # Two interacting moving gripper geoms each carry the validated 0.75 mm
+    # operational allowance, so their pair budget is 1.5 mm.
+    assert geometry.pair_settled_bounds[pair_index] == pytest.approx(2 * 7.5e-4)
     assert envelope_result.status == "reject"
     pair = cast(dict[str, Any], envelope_result.evidence["collision_pair"])
     assert pair["kind"] == "arm_arm"

@@ -472,9 +472,7 @@ def test_sim_and_real_backends_report_the_same_target_guard_outcomes():
         real_result = real.send("left_arm", target)
         outcomes[label] = (sim_result.reason, real_result.reason)
         assert real_result.reason == sim_result.reason
-        scaling = sim_result.evidence.get("batch_inspection", {}).get(
-            "motion_scaling"
-        )
+        scaling = sim_result.evidence.get("batch_inspection", {}).get("motion_scaling")
         if scaling is not None:
             scaling_fractions[label] = scaling["fraction"]
 

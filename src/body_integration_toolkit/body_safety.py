@@ -98,7 +98,10 @@ class XArmSafetyConfig:
     ``full_travel_envelope``, ``bounded_at_snapshot`` or ``unmodeled``. The first is valid only when the
     caller verifies that no hand motion is in flight; the second uses the pinned
     gripper four-bar travel envelope independently of hand feedback. The bounded
-    model is an opt-in free-space simulation candidate with a settling gate.
+    model is an opt-in free-space simulation candidate with a settling gate and
+    a 0.75 mm per-geom displacement allowance. Active open/close transients that
+    cannot be validated inside that allowance remain covered by the full travel
+    envelope or by hand-command deferral; they are not certified as bounded.
     """
 
     tcp_bounds_m: Mapping[str, AxisAlignedBounds]
@@ -109,11 +112,11 @@ class XArmSafetyConfig:
     max_distance_queries: int = 4000
     gripper_motion_model: str = "fixed_at_snapshot"
 
-    # Bulk travel after a hand step typically takes 1-2 s. Residual creep is
-    # tested independently against each measured geom's 100 ms displacement budget.
+    # Bulk travel after a hand step typically takes 1-2 s. Residual motion is
+    # tested per geom against the shared operational displacement allowance.
     settle_time_ns: int = 2_000_000_000
-    # The smallest measured geom budget (1.91 micrometres) divided by this
-    # window gives 0.0191 mm/s at 100 ms. A user speed cap can only tighten it.
+    # The 0.75 mm per-geom allowance divided by this 100 ms window gives a
+    # 7.5 mm/s surface-speed scale. A user speed cap can only tighten it.
     bounded_window_ns: int = 100_000_000
     max_finger_surface_speed_m_s: float | None = None
 

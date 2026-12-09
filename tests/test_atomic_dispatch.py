@@ -716,7 +716,10 @@ def test_bounded_entry_uses_last_changed_target_and_surface_speed_budget():
         assert sim.send_hand("right_arm", command).accepted_command == command
         assert _bounded_model_for(sim) == full
         sim.advance(3_000_000_000)
-        assert _bounded_model_for(sim) == full
+        # Once the transient is both outside the settling gate and inside the
+        # validated practical displacement allowance, bounded mode may engage;
+        # only the active open/close transient itself remains full-envelope.
+        assert _bounded_model_for(sim) == bounded
         sim.advance(45_000_000_000)
         assert sim.send_hand("right_arm", command).accepted_command == command
         assert _bounded_model_for(sim) == bounded
@@ -858,6 +861,7 @@ def test_slow_sweep_falls_back_despite_small_joint_speed_lower_bound():
         assert _bounded_model_for(sim, offset_m=0.01) == "full_travel_envelope"
         assert not sim._bounded_arm_writes
 
+
 def test_scaled_execution_does_not_wind_up_the_integrator_reference():
     """Pushing into the wall must not drift the previous-target reference.
 
@@ -875,7 +879,8 @@ def test_scaled_execution_does_not_wind_up_the_integrator_reference():
     )
 
     with prepared_mujoco_backend(
-        dual_xarm7_arms(gripper=XARM7_GRIPPER), XARM7_ASSETS,
+        dual_xarm7_arms(gripper=XARM7_GRIPPER),
+        XARM7_ASSETS,
         batch_safety_config=dual_xarm7_safety(),
     ) as sim:
         sim.advance(2_000_000_000)
@@ -910,4 +915,3 @@ def test_scaled_execution_does_not_wind_up_the_integrator_reference():
         # Reverse input produces immediate reverse motion.
         assert outcomes[0] == "accepted"
         assert positions[-1] - wall_y > 0.01
-

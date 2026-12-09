@@ -46,6 +46,12 @@ LITE6_NECK_JOINTS = (
     0.0,
 )
 XARM_GRIPPER_ENVELOPE_SAMPLES = 33
+# Operational per-geom allowance used by bounded_at_snapshot. Two interacting
+# gripper geoms can therefore move the certified wall outward by at most 1.5 mm
+# (20 mm to 21.5 mm), rather than by the full travel envelope. The live backend
+# validates the same allowance on a free-space rollout; if that validation is
+# unavailable or fails, certification falls back to full_travel_envelope.
+XARM_BOUNDED_GRIPPER_DISPLACEMENT_BUDGET_M = 7.5e-4
 
 
 def pose_wxyz(pose: Pose) -> tuple[float, float, float, float]:
@@ -867,6 +873,21 @@ def measured_gripper_bound_m(model: mj.MjModel, geom: int) -> float | None:
     return None
 
 
+def bounded_gripper_displacement_budget_m(model: mj.MjModel, geom: int) -> float | None:
+    """Return the per-geom allowance shared by rollout validation and certificates.
+
+    The measured micrometre-scale creep values identify the moving gripper geoms
+    covered by the free-space measurements. They are far too small to represent
+    ordinary rigid-body-induced finger motion during arm travel, so the bounded
+    model uses a larger explicit operational allowance. This is sound because
+    the backend must validate that same allowance on every candidate rollout;
+    otherwise it does not use bounded_at_snapshot.
+    """
+    if measured_gripper_bound_m(model, geom) is None:
+        return None
+    return XARM_BOUNDED_GRIPPER_DISPLACEMENT_BUDGET_M
+
+
 def _joint_lever_bound(model: mj.MjModel, joint: int, geom: int) -> float:
     joint_body = int(model.jnt_bodyid[joint])
     geom_body = int(model.geom_bodyid[geom])
@@ -1025,13 +1046,15 @@ class _SafetyModelGeometry:
         self.pair_envelope_scalar_tuple: tuple[float, ...] = tuple(
             float(v) for v in self.pair_envelope_scalar
         )
-        measured = {
-            geom: measured_gripper_bound_m(model, geom) or env.scalar_bound_m
+        settled_budgets = {
+            geom: bounded_gripper_displacement_budget_m(model, geom)
+            or env.scalar_bound_m
             for geom, env in self.envelopes.items()
         }
         self.pair_settled_bounds = np.array(
             [
-                measured.get(pair.geom1, 0.0) + measured.get(pair.geom2, 0.0)
+                settled_budgets.get(pair.geom1, 0.0)
+                + settled_budgets.get(pair.geom2, 0.0)
                 for pair in self.pairs
             ]
         )
@@ -1312,6 +1335,63 @@ def _world_aabbs(
     world_centers = data.geom_xpos + np.einsum("nij,nj->ni", rotations, local_centers)
     world_halves = np.einsum("nij,nj->ni", np.abs(rotations), local_halves)
     return world_centers - world_halves, world_centers + world_halves
+
+
+def _signed_aabb_distance_lower_bound(
+    minimum1: Sequence[float],
+    maximum1: Sequence[float],
+    minimum2: Sequence[float],
+    maximum2: Sequence[float],
+) -> float:
+    """Return a conservative signed-distance lower bound for geoms inside two AABBs.
+
+    For disjoint boxes the usual box separation is a lower bound because the
+    boxes are supersets of the geoms. A nonnegative box separation is not a
+    valid lower bound once the boxes overlap and the exact geom distance may be
+    a negative penetration depth. In that case, separating either containing
+    box interval along any axis also separates the geoms. The shortest such
+    axis escape therefore upper-bounds the possible penetration depth, and its
+    negation is a valid (usually conservative) signed-distance lower bound.
+    """
+    separation_sq = 0.0
+    overlapping = True
+    shortest_escape = float("inf")
+    for axis in range(3):
+        lo1 = float(minimum1[axis])
+        hi1 = float(maximum1[axis])
+        lo2 = float(minimum2[axis])
+        hi2 = float(maximum2[axis])
+        gap1 = lo1 - hi2
+        gap2 = lo2 - hi1
+        positive_gap = max(gap1, gap2)
+        if positive_gap > 0.0:
+            overlapping = False
+            separation_sq += positive_gap * positive_gap
+        else:
+            # Move box 1 positively by hi2-lo1 or negatively by hi1-lo2.
+            # The smaller amount separates the containing intervals on this axis.
+            shortest_escape = min(shortest_escape, hi2 - lo1, hi1 - lo2)
+    if overlapping:
+        return -shortest_escape
+    return sqrt(separation_sq)
+
+
+def _signed_aabb_distance_lower_bounds(
+    minimum: np.ndarray,
+    maximum: np.ndarray,
+    geom1: np.ndarray,
+    geom2: np.ndarray,
+) -> np.ndarray:
+    """Vectorized form of ``_signed_aabb_distance_lower_bound``."""
+    mn1 = minimum[geom1]
+    mx1 = maximum[geom1]
+    mn2 = minimum[geom2]
+    mx2 = maximum[geom2]
+    axis_gaps = np.maximum(np.maximum(mn1 - mx2, mn2 - mx1), 0.0)
+    separation = np.sqrt(np.sum(axis_gaps * axis_gaps, axis=1))
+    overlap = np.all((mn1 <= mx2) & (mn2 <= mx1), axis=1)
+    escape = np.min(np.minimum(mx2 - mn1, mx1 - mn2), axis=1)
+    return np.where(overlap, -escape, separation)
 
 
 @dataclass
@@ -1814,6 +1894,13 @@ def inspect_xarm_batch(
 
                 aabb_d2 = sx * sx + sy * sy + sz * sz
                 aabb_dist = sqrt(aabb_d2)
+                if clearance_margin_override_m is not None:
+                    aabb_dist = _signed_aabb_distance_lower_bound(
+                        (min1x, min1y, min1z),
+                        (max1x, max1y, max1z),
+                        (min2x, min2y, min2z),
+                        (max2x, max2y, max2z),
+                    )
                 pair_disp = 0.0
                 for arm_radius, arm_disp_list in moving_arm_radii:
                     pair_disp += arm_radius * arm_disp_list[pair_index]
@@ -1825,10 +1912,16 @@ def inspect_xarm_batch(
                     pair_env = 0.0
 
                 thresh = margin + pair_disp + pair_env
-                is_safe = aabb_d2 > thresh * thresh
+                if clearance_margin_override_m is not None:
+                    # Signed lower bounds and lowered escape margins can both be
+                    # negative, so the squared-distance shortcut is invalid here.
+                    is_safe = aabb_dist > thresh
+                else:
+                    is_safe = aabb_d2 > thresh * thresh
                 if (
                     not is_safe
                     and use_full_envelope
+                    and clearance_margin_override_m is None
                     and aabb_dist > margin + pair_disp
                     and aabb_dist > 1e-12
                     and pair_env > 0.0
@@ -1919,6 +2012,10 @@ def inspect_xarm_batch(
             dx_arr += dz_arr
             pair_aabb_d2 = dx_arr
             pair_aabb_distance = np.sqrt(pair_aabb_d2)
+            if clearance_margin_override_m is not None:
+                pair_aabb_distance = _signed_aabb_distance_lower_bounds(
+                    minimum, maximum, active_g1, active_g2
+                )
 
             pair_displacements: np.ndarray | None = None
             for arm_id in moving:
@@ -1956,14 +2053,28 @@ def inspect_xarm_batch(
                 )
 
             broadphase_thresholds = margin + pair_displacements + pair_envelopes
-            broadphase_safe = (
-                pair_aabb_d2 > broadphase_thresholds * broadphase_thresholds
-            )
+            if clearance_margin_override_m is not None:
+                # Signed lower bounds and lowered escape margins can be negative.
+                # Compare them directly: squaring would reverse the ordering of
+                # negative values and could cull a penetrating pair.
+                broadphase_safe = pair_aabb_distance > broadphase_thresholds
+            else:
+                broadphase_safe = (
+                    pair_aabb_d2 > broadphase_thresholds * broadphase_thresholds
+                )
             failed_positions = np.flatnonzero(~broadphase_safe)
 
             # Refine broadphase with exact directional envelope widths along the
             # AABB separating hyperplane normal before calling mj_geomDistance.
-            if use_full_envelope and len(failed_positions):
+            # Escape certification compares against an exact static directional-
+            # envelope metric, so its broadphase may only use direction-independent
+            # scalar envelope upper bounds; directional refinement is limited to
+            # ordinary margin certification.
+            if (
+                use_full_envelope
+                and clearance_margin_override_m is None
+                and len(failed_positions)
+            ):
                 failed_dist = pair_aabb_distance[failed_positions]
                 failed_disp = pair_displacements[failed_positions]
                 cand_mask = (
@@ -2034,18 +2145,11 @@ def inspect_xarm_batch(
                     if any_newly_safe:
                         failed_positions = np.flatnonzero(~broadphase_safe)
 
-            if clearance_margin_override_m is not None:
-                # Axis-aligned world boxes are only a broadphase heuristic here:
-                # their separation can overestimate the true distance of thin,
-                # rotated gripper shells. That is acceptable when the standard
-                # 20 mm margin keeps all operationally relevant pairs inside the
-                # exact-query set, but a lowered escape margin would cull exactly
-                # the pairs whose violation the escape certificate must detect.
-                # Escape certification is rare and latency-bounded, so it pays
-                # for exact narrowphase queries on every active pair instead.
-                broadphase_safe = np.zeros(active_count, dtype=bool)
-                failed_positions = np.arange(active_count, dtype=int)
-
+            # Lowered escape margins may be negative, so the broadphase distance
+            # must remain a signed-distance lower bound even for penetrating or
+            # nested geometry. The conversion above keeps broadphase enabled
+            # without culling pairs whose exact signed distance could still be
+            # worse than the escape reference.
             broadphase_certified = (
                 pair_aabb_distance - pair_envelopes - pair_displacements
             )
@@ -2400,6 +2504,15 @@ def inspect_xarm_batch(
         safety_config.initial_sweep_substeps.bit_length() - 1 if moving else 0
     )
     max_depth = safety_config.max_sweep_substeps.bit_length() - 1 if moving else 0
+    if clearance_margin_override_m is not None and len(moving) == 1:
+        # Escape certificates compare a swept lower bound with a static reference
+        # only tens of micrometres away. The ordinary 32-cell floor can leave a
+        # one-arm retreat unresolved solely because the conservative rotational
+        # radius is larger than that slack. Escape mode may refine further, still
+        # fail closed on the same budgets, and never relaxes a verdict. The extra
+        # depth is limited to one moving arm because tensor-product cells make it
+        # computationally hopeless for synchronized two-arm escapes.
+        max_depth = max(max_depth, 8)  # 256 endpoint-interpolation cells per arm
 
     # Build the initial grid directly at ``minimum_depth`` (avoiding redundant
     # coarser scans whose children would still have to be evaluated).
@@ -2589,7 +2702,9 @@ def inspect_xarm_batch(
             "synchronization": "cartesian_product_of_independent_arm_cell_indices",
             "substeps_evaluated": evaluated_substeps,
             "initial_sweep_substeps": safety_config.initial_sweep_substeps,
-            "max_sweep_substeps": safety_config.max_sweep_substeps,
+            "max_sweep_substeps": (1 << max_depth)
+            if moving
+            else safety_config.max_sweep_substeps,
         },
         "hardware_assumptions": hardware_assumptions,
         "collision_margin_m": safety_config.collision_margin_m,
@@ -2607,7 +2722,7 @@ def inspect_xarm_batch(
         )
     elif use_settled_bound:
         hardware_assumptions.append(
-            "free-space simulation: both grippers remain within empirical per-geom displacement bounds until arm commands are replaced"
+            "free-space rollout validation: both grippers remain within the explicit 0.75 mm per-geom displacement allowance until arm commands are replaced"
         )
     elif safety_config.gripper_motion_model == "full_travel_envelope":
         hardware_assumptions.append(

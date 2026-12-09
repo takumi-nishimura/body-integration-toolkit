@@ -48,7 +48,7 @@ from ..xarm_model import (
     XArmIndices as _ArmIndices,
     _collision_geom,
     _joint_lever_bound,
-    measured_gripper_bound_m,
+    bounded_gripper_displacement_budget_m,
     solve_xarm_tcp_ik,
     assemble_xarm_body as _assemble,
     pose_wxyz as _wxyz,
@@ -375,7 +375,7 @@ class MujocoBackend:
         for geom, body in enumerate(self.model.geom_bodyid):
             if body not in bodies or not _collision_geom(self.model, geom):
                 continue
-            budget = measured_gripper_bound_m(self.model, geom)
+            budget = bounded_gripper_displacement_budget_m(self.model, geom)
             if budget is not None:
                 # Sum the speed bounds of the finger hinges only. Arm rigid-body
                 # motion does not spend the base-relative displacement budget.
@@ -385,11 +385,18 @@ class MujocoBackend:
                 budgets.append(budget)
         self._finger_levers = np.asarray(levers)
         self._finger_budgets = np.asarray(budgets)
-        self._finger_speed_limit = min(budgets, default=0.0) / (
+        self._finger_speed_limits = self._finger_budgets / (
             self._bounded_window_ns * 1e-9
         )
         if cap is not None:
-            self._finger_speed_limit = min(cap, self._finger_speed_limit)
+            self._finger_speed_limits = np.minimum(cap, self._finger_speed_limits)
+        # Retain the scalar minimum as diagnostic information; the gate itself
+        # compares every geom with its own budget rather than the global minimum.
+        self._finger_speed_limit = (
+            float(np.min(self._finger_speed_limits))
+            if self._finger_speed_limits.size
+            else 0.0
+        )
 
     def _arm_batch_safety_config(self, hand_motion_hint: bool | None):
         config = self._batch_safety_config
@@ -405,7 +412,7 @@ class MujocoBackend:
                 and self._finger_levers.size
                 and np.all(
                     self._finger_levers @ np.abs(self.data.qvel[self._finger_dofs])
-                    <= self._finger_speed_limit
+                    <= self._finger_speed_limits
                 )
             ):
                 return config
@@ -616,7 +623,10 @@ class MujocoBackend:
                     "bounded_arm_command_deferred",
                     round(self.data.time * 1e9) + remaining,
                 )
-        if not hand_reason:
+        if not hand_reason and changed:
+            # Only a changed opening can alter future gripper motion. Rewriting
+            # the same actuator target is a no-op, so repeating the stationary-arm
+            # certificate cannot strengthen or weaken any existing certificate.
             approved, hand_reason = self._stationary_arm_batch_approved()
             if approved:
                 hand_reason = ""
