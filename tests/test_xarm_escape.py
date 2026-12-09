@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from dataclasses import replace
 from typing import cast
 
 from body_integration_toolkit.backends.xarm_model import (
@@ -21,6 +22,12 @@ from tests.xarm_fixtures import (
 )
 
 mujoco = pytest.importorskip("mujoco")
+
+
+def _escape_safety():
+    """Use the most conservative gripper envelope for the measured trapped fixture."""
+    return replace(dual_xarm7_safety(), gripper_motion_model="full_travel_envelope")
+
 
 # Measured trapped configuration from the keyboard failure run. The gripper
 # values are a mechanically settled four-bar configuration; writing only the
@@ -128,7 +135,7 @@ def trapped_sim():
     with prepared_mujoco_backend(
         dual_xarm7_arms(gripper=XARM7_GRIPPER),
         XARM7_ASSETS,
-        batch_safety_config=dual_xarm7_safety(),
+        batch_safety_config=_escape_safety(),
     ) as sim:
         _install_trapped_gripper_geometry(sim)
         _install_trapped_arm_geometry(sim)
@@ -141,7 +148,7 @@ def test_zero_motion_in_violation_is_accepted_as_non_worsening(trapped_sim):
     assert result.outcome == "accepted"
     prediction = _prediction(result)
     escape = prediction["escape_acceptance"]
-    safety = dual_xarm7_safety()
+    safety = _escape_safety()
     assert escape["comparison"] == "aggregate_minimum"
     assert escape["static_certified_clearance_m"] < safety.collision_margin_m
     assert (
@@ -178,7 +185,7 @@ def test_margin_certified_motion_is_not_marked_as_escape():
     with prepared_mujoco_backend(
         dual_xarm7_arms(gripper=XARM7_GRIPPER),
         XARM7_ASSETS,
-        batch_safety_config=dual_xarm7_safety(),
+        batch_safety_config=_escape_safety(),
     ) as sim:
         pose = sim.observe()["left_arm"].pose
         x, y, z = pose.position
@@ -196,7 +203,7 @@ def test_scripted_wall_entry_then_escape_retreat_recovers_without_rearm():
     with prepared_mujoco_backend(
         dual_xarm7_arms(gripper=XARM7_GRIPPER),
         XARM7_ASSETS,
-        batch_safety_config=dual_xarm7_safety(),
+        batch_safety_config=_escape_safety(),
     ) as sim:
         _install_trapped_gripper_geometry(sim)
         _hold_current_state(sim)
@@ -220,7 +227,7 @@ def test_scripted_wall_entry_then_escape_retreat_recovers_without_rearm():
             arm_id: sim.observe()[arm_id].pose for arm_id in ("left_arm", "right_arm")
         }
         static = inspect_xarm_batch(
-            cast(XArmMirrorModel, sim._safety_mirror), currents, dual_xarm7_safety()
+            cast(XArmMirrorModel, sim._safety_mirror), currents, _escape_safety()
         )
         assert static.reason == "path_clearance_violation"
 
