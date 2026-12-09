@@ -484,7 +484,7 @@ def test_world_aabbs_fast_formula_matches_eight_corner_projection(dual_mirror):
     assert np.allclose(fast_max, expected_max, rtol=0.0, atol=1e-12)
 
 
-def test_directional_broadphase_and_initial_grid_bound_close_proximity_queries(
+def test_scalar_broadphase_and_initial_grid_bound_close_proximity_queries(
     dual_mirror,
 ):
     body = _dual_body()
@@ -536,9 +536,9 @@ def test_directional_broadphase_and_initial_grid_bound_close_proximity_queries(
         # 1 moving arm with initial_sweep_substeps=2 certifies directly on the
         # 2 initial cells without redundant corner or depth-0 scans.
         assert result.evidence["configuration_checks"] == 2
-        # Directional broadphase culls almost all envelope pairs that fail the
-        # scalar envelope bound in close proximity.
-        assert cast(int, result.evidence["distance_queries"]) <= 16
+        # Sound broadphase culling uses the direction-independent scalar
+        # envelope, so close proximity now needs more exact narrowphase queries.
+        assert cast(int, result.evidence["distance_queries"]) <= 64
     finally:
         dual_mirror.data.qpos[:] = original_qpos
         mujoco.mj_forward(dual_mirror.model, dual_mirror.data)
@@ -748,8 +748,7 @@ def test_broadphase_fast_path_matches_fallbacks_under_subdivision(
 ):
     body = _dual_body()
     # Move both arms inward simultaneously from neutral so adaptive subdivision
-    # exercises both large (>16) and small (<=16) active sets with directional
-    # full_travel_envelope refinement.
+    # exercises both large (>16) and small (<=16) active sets.
     left = dual_mirror.tcp_pose("left_arm")
     right = dual_mirror.tcp_pose("right_arm")
     targets = {

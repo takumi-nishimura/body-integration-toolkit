@@ -1323,6 +1323,127 @@ class _SafetyModelGeometry:
         return widths
 
 
+_WORLD_AABB_EPSILON = float(np.finfo(float).eps)
+_WORLD_AABB_MIN_NORMAL = float(np.finfo(float).tiny)
+_WORLD_AABB_SUBNORMAL = float(np.nextafter(0.0, 1.0))
+
+
+def _exact_by_scaling_product(a: Any, b: Any, product: Any) -> Any:
+    """Identify products exact because one finite input is zero or a power of two."""
+    mantissa_a, _ = np.frexp(a)
+    mantissa_b, _ = np.frexp(b)
+    power_of_two_input = (abs(mantissa_a) == 0.5) | (abs(mantissa_b) == 0.5)
+    normal_product = abs(product) >= _WORLD_AABB_MIN_NORMAL
+    return (a == 0.0) | (b == 0.0) | (power_of_two_input & normal_product)
+
+
+def _product_rounding_bound(a: Any, b: Any, product: Any) -> Any:
+    """Conservative binary64 rounding-error bound for one multiplication."""
+    exact = _exact_by_scaling_product(a, b, product)
+    # For normal results the error is at most u|exact| < eps|product|, with
+    # u = 2^-53 and eps = 2^-52. One minimum subnormal also covers the absolute
+    # rounding error possible when a tiny product underflows into the subnormal
+    # range. Products proved exact above do not need either term.
+    bound = _WORLD_AABB_EPSILON * abs(product) + _WORLD_AABB_SUBNORMAL
+    return np.where(exact, 0.0, bound)
+
+
+def _addition_error(a: Any, b: Any, result: Any) -> Any:
+    """Exact error of a non-overflowing binary64 addition, using TwoSum."""
+    b_virtual = result - a
+    a_virtual = result - b_virtual
+    return (a - a_virtual) + (b - b_virtual)
+
+
+def _outward_lower(base: Any, pad: Any) -> Any:
+    rounded = base - pad
+    outward = np.nextafter(rounded, -np.inf)
+    return np.where(pad > 0.0, outward, rounded)
+
+
+def _outward_upper(base: Any, pad: Any) -> Any:
+    rounded = base + pad
+    outward = np.nextafter(rounded, np.inf)
+    return np.where(pad > 0.0, outward, rounded)
+
+
+def _world_aabb_axis_bounds(
+    position: Any,
+    r0: Any,
+    r1: Any,
+    r2: Any,
+    center0: Any,
+    center1: Any,
+    center2: Any,
+    half0: Any,
+    half1: Any,
+    half2: Any,
+) -> tuple[Any, Any]:
+    """Return outwardly rounded world min/max for one AABB axis.
+
+    The exact containment proof uses forward error analysis rather than a fixed
+    spatial tolerance. Every non-trivially exact multiplication contributes at
+    most eps times its magnitude plus one minimum subnormal. TwoSum recovers
+    the exact rounding error of every addition in this fixed evaluation order,
+    so the accumulated absolute error of the center, half extent, and final
+    center ± half subtraction/addition is a rigorous binary64 error bound for
+    finite non-overflowing inputs. The error-bound arithmetic itself is rounded;
+    multiplying that bound by four before applying it is a conservative way to
+    cover those few additional eps-scale terms, and the conditional nextafter
+    makes the final rounding direction explicit only in lanes whose error bound
+    is nonzero. Exact structural lanes (for example the axis-aligned plane
+    proxy) therefore remain unchanged instead of receiving a large relative pad.
+
+    At ordinary metre-scale robot coordinates the pad is only a few times
+    1e-15 m, over twelve orders of magnitude below the 20 mm safety margin,
+    while still covering floating-point evaluation error of the stored finite
+    model coordinates.
+    """
+    center_product0 = r0 * center0
+    center_product1 = r1 * center1
+    center_product2 = r2 * center2
+    center_product_error = (
+        _product_rounding_bound(r0, center0, center_product0)
+        + _product_rounding_bound(r1, center1, center_product1)
+        + _product_rounding_bound(r2, center2, center_product2)
+    )
+
+    center_first = position + center_product0
+    center_error0 = _addition_error(position, center_product0, center_first)
+    center_second = center_product1 + center_product2
+    center_error1 = _addition_error(center_product1, center_product2, center_second)
+    world_center = center_first + center_second
+    center_error2 = _addition_error(center_first, center_second, world_center)
+    center_error = (
+        center_product_error
+        + abs(center_error0)
+        + abs(center_error1)
+        + abs(center_error2)
+    )
+
+    half_product0 = abs(r0) * half0
+    half_product1 = abs(r1) * half1
+    half_product2 = abs(r2) * half2
+    half_product_error = (
+        _product_rounding_bound(abs(r0), half0, half_product0)
+        + _product_rounding_bound(abs(r1), half1, half_product1)
+        + _product_rounding_bound(abs(r2), half2, half_product2)
+    )
+    half_first = half_product0 + half_product1
+    half_error0 = _addition_error(half_product0, half_product1, half_first)
+    world_half = half_first + half_product2
+    half_error1 = _addition_error(half_first, half_product2, world_half)
+    half_error = half_product_error + abs(half_error0) + abs(half_error1)
+
+    lower_base = world_center - world_half
+    lower_base_error = _addition_error(world_center, -world_half, lower_base)
+    upper_base = world_center + world_half
+    upper_base_error = _addition_error(world_center, world_half, upper_base)
+    lower_pad = 4.0 * (center_error + half_error + abs(lower_base_error))
+    upper_pad = 4.0 * (center_error + half_error + abs(upper_base_error))
+    return _outward_lower(lower_base, lower_pad), _outward_upper(upper_base, upper_pad)
+
+
 def _world_aabbs(
     model: mj.MjModel,
     data: mj.MjData,
@@ -1332,9 +1453,25 @@ def _world_aabbs(
     local_centers = model.geom_aabb[:, :3] if centers is None else centers
     local_halves = model.geom_aabb[:, 3:] if halves is None else halves
     rotations = data.geom_xmat.reshape(model.ngeom, 3, 3)
-    world_centers = data.geom_xpos + np.einsum("nij,nj->ni", rotations, local_centers)
-    world_halves = np.einsum("nij,nj->ni", np.abs(rotations), local_halves)
-    return world_centers - world_halves, world_centers + world_halves
+    positions = data.geom_xpos
+    minimum = np.empty((model.ngeom, 3), dtype=float)
+    maximum = np.empty((model.ngeom, 3), dtype=float)
+    for axis in range(3):
+        lower, upper = _world_aabb_axis_bounds(
+            positions[:, axis],
+            rotations[:, axis, 0],
+            rotations[:, axis, 1],
+            rotations[:, axis, 2],
+            local_centers[:, 0],
+            local_centers[:, 1],
+            local_centers[:, 2],
+            local_halves[:, 0],
+            local_halves[:, 1],
+            local_halves[:, 2],
+        )
+        minimum[:, axis] = lower
+        maximum[:, axis] = upper
+    return minimum, maximum
 
 
 def _signed_aabb_distance_lower_bound(
@@ -1780,19 +1917,16 @@ def inspect_xarm_batch(
             geom_id
         ].tolist()
         cx, cy, cz, hx, hy, hz = geom_aabb_tuples[geom_id]
-        wcx = px + r00 * cx + r01 * cy + r02 * cz
-        wcy = py + r10 * cx + r11 * cy + r12 * cz
-        wcz = pz + r20 * cx + r21 * cy + r22 * cz
-        whx = abs(r00) * hx + abs(r01) * hy + abs(r02) * hz
-        why = abs(r10) * hx + abs(r11) * hy + abs(r12) * hz
-        whz = abs(r20) * hx + abs(r21) * hy + abs(r22) * hz
+        minx, maxx = _world_aabb_axis_bounds(px, r00, r01, r02, cx, cy, cz, hx, hy, hz)
+        miny, maxy = _world_aabb_axis_bounds(py, r10, r11, r12, cx, cy, cz, hx, hy, hz)
+        minz, maxz = _world_aabb_axis_bounds(pz, r20, r21, r22, cx, cy, cz, hx, hy, hz)
         box = (
-            wcx - whx,
-            wcy - why,
-            wcz - whz,
-            wcx + whx,
-            wcy + why,
-            wcz + whz,
+            float(minx),
+            float(miny),
+            float(minz),
+            float(maxx),
+            float(maxy),
+            float(maxz),
         )
         if independent_arms:
             geom_aabb_cache[(geom_id, t_key)] = box
@@ -1830,6 +1964,12 @@ def inspect_xarm_batch(
         local_stationary_spec: tuple[int, float, float, float, str] | None = None
         failed_entries: list[tuple[int, float, float]] = []
 
+        # Pre-narrowphase culling intentionally uses only the direction-
+        # independent scalar envelope. The separating direction of the containing
+        # AABBs need not be the exact closest-point direction, and the envelope
+        # width along the exact direction can be larger. Directional widths are
+        # sound only after mj_geomDistance has supplied that actual closest-point
+        # direction.
         if active_count <= 16:
             if arm_pair_displacements_list is None:
                 arm_pair_displacements_list = {
@@ -1858,39 +1998,9 @@ def inspect_xarm_batch(
                 min2x, min2y, min2z, max2x, max2y, max2z = geom_aabb_cached(
                     kin_key, pair.geom2, t2_key
                 )
-                d1x = min1x - max2x
-                d2x = min2x - max1x
-                if d2x > 0.0:
-                    sx = d2x
-                    vx = d2x
-                elif d1x > 0.0:
-                    sx = d1x
-                    vx = -d1x
-                else:
-                    sx = 0.0
-                    vx = 0.0
-                d1y = min1y - max2y
-                d2y = min2y - max1y
-                if d2y > 0.0:
-                    sy = d2y
-                    vy = d2y
-                elif d1y > 0.0:
-                    sy = d1y
-                    vy = -d1y
-                else:
-                    sy = 0.0
-                    vy = 0.0
-                d1z = min1z - max2z
-                d2z = min2z - max1z
-                if d2z > 0.0:
-                    sz = d2z
-                    vz = d2z
-                elif d1z > 0.0:
-                    sz = d1z
-                    vz = -d1z
-                else:
-                    sz = 0.0
-                    vz = 0.0
+                sx = max(min1x - max2x, min2x - max1x, 0.0)
+                sy = max(min1y - max2y, min2y - max1y, 0.0)
+                sz = max(min1z - max2z, min2z - max1z, 0.0)
 
                 aabb_d2 = sx * sx + sy * sy + sz * sz
                 aabb_dist = sqrt(aabb_d2)
@@ -1912,44 +2022,10 @@ def inspect_xarm_batch(
                     pair_env = 0.0
 
                 thresh = margin + pair_disp + pair_env
-                if clearance_margin_override_m is not None:
-                    # Signed lower bounds and lowered escape margins can both be
-                    # negative, so the squared-distance shortcut is invalid here.
-                    is_safe = aabb_dist > thresh
-                else:
-                    is_safe = aabb_d2 > thresh * thresh
-                if (
-                    not is_safe
-                    and use_full_envelope
-                    and clearance_margin_override_m is None
-                    and aabb_dist > margin + pair_disp
-                    and aabb_dist > 1e-12
-                    and pair_env > 0.0
-                ):
-                    inv_dist = 1.0 / aabb_dist
-                    dx = vx * inv_dist
-                    dy = vy * inv_dist
-                    dz = vz * inv_dist
-                    dir_env = env_width_unit(
-                        kin_key,
-                        pair.geom1,
-                        pair_env1[pair_index],
-                        t1_key,
-                        dx,
-                        dy,
-                        dz,
-                    ) + env_width_unit(
-                        kin_key,
-                        pair.geom2,
-                        pair_env2[pair_index],
-                        t2_key,
-                        dx,
-                        dy,
-                        dz,
-                    )
-                    if aabb_dist - dir_env - pair_disp > margin:
-                        pair_env = dir_env
-                        is_safe = True
+                # Compare the already computed distance directly. Squaring both
+                # sides adds rounding that can invert strict ordering at the
+                # margin boundary; signed escape distances also cannot be squared.
+                is_safe = aabb_dist > thresh
 
                 if is_safe:
                     certified = aabb_dist - pair_env - pair_disp
@@ -2053,97 +2129,11 @@ def inspect_xarm_batch(
                 )
 
             broadphase_thresholds = margin + pair_displacements + pair_envelopes
-            if clearance_margin_override_m is not None:
-                # Signed lower bounds and lowered escape margins can be negative.
-                # Compare them directly: squaring would reverse the ordering of
-                # negative values and could cull a penetrating pair.
-                broadphase_safe = pair_aabb_distance > broadphase_thresholds
-            else:
-                broadphase_safe = (
-                    pair_aabb_d2 > broadphase_thresholds * broadphase_thresholds
-                )
+            # Compare the already computed distance directly. Squaring both
+            # sides adds rounding that can invert strict ordering at the margin
+            # boundary; signed escape distances also cannot be squared.
+            broadphase_safe = pair_aabb_distance > broadphase_thresholds
             failed_positions = np.flatnonzero(~broadphase_safe)
-
-            # Refine broadphase with exact directional envelope widths along the
-            # AABB separating hyperplane normal before calling mj_geomDistance.
-            # Escape certification compares against an exact static directional-
-            # envelope metric, so its broadphase may only use direction-independent
-            # scalar envelope upper bounds; directional refinement is limited to
-            # ordinary margin certification.
-            if (
-                use_full_envelope
-                and clearance_margin_override_m is None
-                and len(failed_positions)
-            ):
-                failed_dist = pair_aabb_distance[failed_positions]
-                failed_disp = pair_displacements[failed_positions]
-                cand_mask = (
-                    (failed_dist > margin + failed_disp)
-                    & (failed_dist > 1e-12)
-                    & (pair_envelopes[failed_positions] > 0.0)
-                )
-                cand_pos = failed_positions[cand_mask]
-                if len(cand_pos):
-                    mnx_l = mnx.tolist()
-                    mny_l = mny.tolist()
-                    mnz_l = mnz.tolist()
-                    mxx_l = mxx.tolist()
-                    mxy_l = mxy.tolist()
-                    mxz_l = mxz.tolist()
-                    envelopes_copied = False
-                    any_newly_safe = False
-                    for pos in cand_pos.tolist():
-                        pair_index = pos if is_all_pairs else int(active_indices[pos])
-                        pair = pairs[pair_index]
-                        g1 = pair.geom1
-                        g2 = pair.geom2
-                        d1x = mnx_l[g1] - mxx_l[g2]
-                        d2x = mnx_l[g2] - mxx_l[g1]
-                        vx = d2x if d2x > 0.0 else (-d1x if d1x > 0.0 else 0.0)
-                        d1y = mny_l[g1] - mxy_l[g2]
-                        d2y = mny_l[g2] - mxy_l[g1]
-                        vy = d2y if d2y > 0.0 else (-d1y if d1y > 0.0 else 0.0)
-                        d1z = mnz_l[g1] - mxz_l[g2]
-                        d2z = mnz_l[g2] - mxz_l[g1]
-                        vz = d2z if d2z > 0.0 else (-d1z if d1z > 0.0 else 0.0)
-                        dist_val = float(pair_aabb_distance[pos])
-                        inv_dist = 1.0 / dist_val
-                        t1_key = (
-                            parameters.get(pair.arm1, 0.0)
-                            if pair.arm1 in moving_set
-                            else None
-                        )
-                        t2_key = (
-                            parameters.get(pair.arm2, 0.0)
-                            if pair.arm2 is not None and pair.arm2 in moving_set
-                            else None
-                        )
-                        dir_env = env_width_unit(
-                            kin_key,
-                            g1,
-                            pair_env1[pair_index],
-                            t1_key,
-                            vx * inv_dist,
-                            vy * inv_dist,
-                            vz * inv_dist,
-                        ) + env_width_unit(
-                            kin_key,
-                            g2,
-                            pair_env2[pair_index],
-                            t2_key,
-                            vx * inv_dist,
-                            vy * inv_dist,
-                            vz * inv_dist,
-                        )
-                        if dist_val - dir_env - float(pair_displacements[pos]) > margin:
-                            if not envelopes_copied:
-                                pair_envelopes = pair_envelopes.copy()
-                                envelopes_copied = True
-                            pair_envelopes[pos] = dir_env
-                            broadphase_safe[pos] = True
-                            any_newly_safe = True
-                    if any_newly_safe:
-                        failed_positions = np.flatnonzero(~broadphase_safe)
 
             # Lowered escape margins may be negative, so the broadphase distance
             # must remain a signed-distance lower bound even for penetrating or
