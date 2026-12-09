@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
 from time import monotonic_ns, sleep
-from typing import cast
+from typing import Any, cast
 
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -33,6 +33,7 @@ from .contracts import (
     SendResult,
 )
 from .controllers.base import Controller
+from .controllers.operation_feel import OperationFeelConfig, OperationFeelShaper
 from .controllers.weighted_fusion import Decision, Sample, WeightedFusion
 from .provenance import DataflowCapture, controller_identity, make_manifest
 from .recording import SessionError, SessionWriter
@@ -656,6 +657,9 @@ class ControlEpisode:
         self._hold_reasons: dict[str, str] = {}
         self._accepted_targets: dict[str, Pose] = {}
         self._accepted_command_ids: dict[str, int] = {}
+        self._operation_feel = OperationFeelShaper(
+            OperationFeelConfig.from_mapping(ex.config.get("operation_feel", {}))
+        )
         self._hand_models = {
             arm.id: arm.gripper for arm in ex.body.arms if arm.gripper is not None
         }
@@ -1090,15 +1094,36 @@ class ControlEpisode:
         if not runnable:
             return True, None
 
+        shaped_targets: dict[str, Pose] = {}
+        shaped_evidence: dict[str, dict[str, Any]] = {}
+        for arm, _controller, decision in runnable:
+            try:
+                assert decision.limited_target is not None
+                shaped = self._operation_feel.shape(
+                    arm, decision.reference, decision.limited_target
+                )
+            except BaseException as exc:  # noqa: BLE001
+                fault = self._declare_fault(
+                    body, _fault("operation_feel", exc, frame, arm), fault
+                )
+                break
+            shaped_targets[arm] = shaped.target
+            if shaped.evidence is not None:
+                shaped_evidence[arm] = shaped.evidence
+        if fault is not None:
+            self._abandon_candidates(frame, targets, runnable, "control_fault")
+            return False, fault
+        for arm, evidence in shaped_evidence.items():
+            targets[arm]["operation_feel"] = evidence
+
         fault = self._note_batch_hand_motion(frame, body, mapped, hands_before, fault)
         if fault is not None:
             self._abandon_candidates(frame, targets, runnable, "control_fault")
             return False, fault
 
         commands = tuple(
-            ArmCommand(arm, decision.limited_target, decision.command_id)
+            ArmCommand(arm, shaped_targets[arm], decision.command_id)
             for arm, _controller, decision in runnable
-            if decision.limited_target is not None
         )
         candidate_by_arm = {
             arm: (arm, controller, decision) for arm, controller, decision in runnable
@@ -1162,6 +1187,16 @@ class ControlEpisode:
             sent = result.send_result
             accepted = sent.accepted_target if sent is not None else None
             reason = result.reason or (sent.reason if sent is not None else "")
+            self._operation_feel.observe_result(
+                arm,
+                reference=decision.reference,
+                input_target=decision.limited_target,
+                accepted_target=accepted if result.outcome == "accepted" else None,
+                outcome=result.outcome,
+                reason=reason,
+                evidence=sent.evidence if sent is not None else {},
+                command_id=command.command_id,
+            )
             controller.acknowledge(
                 command.command_id,
                 accepted if result.outcome == "accepted" else None,
@@ -1807,6 +1842,9 @@ def run_session(
         dataflow,
     )
     manifest["fusion_controller"] = controller_identity(controller_type)
+    manifest["operation_feel"] = OperationFeelConfig.from_mapping(
+        ex.config.get("operation_feel", {})
+    ).evidence()
     manifest["camera_capture"] = capture_manifest(capture_every, snapshot_key=None)
     manifest["trial_boundary"] = dict(TRIAL_BOUNDARY)
     ticks = commands = rejected = rgb_sets = 0

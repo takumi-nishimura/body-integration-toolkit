@@ -7,6 +7,8 @@ from typing import Any
 
 import yaml
 
+from .controllers.operation_feel import OperationFeelConfig
+
 
 class _UniqueLoader(yaml.SafeLoader):
     def construct_mapping(self, node, deep=False):
@@ -55,6 +57,7 @@ _EXPERIMENT_KEY_ORDER = (
     "head_camera",
     "tracking",
     "controller",
+    "operation_feel",
     "streams",
     "participants",
     "episodes",
@@ -275,6 +278,8 @@ def validate_experiment_schema(config: dict) -> None:
     validate_streams(config.get("streams"))
     if "controller" in config:
         _validate_controller(config["controller"])
+    if "operation_feel" in config:
+        OperationFeelConfig.from_mapping(config["operation_feel"])
 
 
 def _ordered_controller(controller: dict) -> dict:
