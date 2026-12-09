@@ -102,6 +102,25 @@ class KeyboardInput:
                 else:
                     self._held.discard(key)
 
+    @staticmethod
+    def is_input_key(name: str) -> bool:
+        """Return whether a key belongs to the continuous motion/gripper banks."""
+        return isinstance(name, str) and name.upper() in _KEYS
+
+    def sync_held(self, states: Mapping[str, bool]) -> None:
+        """Replace the continuous key state with a snapshot taken at one instant.
+
+        GLFW exposes the physical state after draining its event queue. After an
+        unobserved host gap that snapshot is the only reliable synchronization
+        point: event edges inside the gap have no timestamps, while their final
+        state is observable now. Missing keys are treated as released so a
+        partial snapshot cannot resurrect a stale held key.
+        """
+        if not isinstance(states, Mapping):
+            raise TypeError("Expected a mapping of key names to boolean states")
+        with self._lock:
+            self._held = {key for key in _KEYS if bool(states.get(key, False))}
+
     def clear_held(self) -> None:
         """Release both banks and SHIFT immediately, preserving accumulated poses."""
         with self._lock:
@@ -144,6 +163,11 @@ class KeyboardInput:
         return Pose(tuple(position), pose.quaternion_xyzw)
 
     def _advance_gripper(self, arm: str, seconds: float) -> None:
+        if seconds == 0:
+            # Intent describes the interval being closed. A zero-duration host
+            # catch-up sample must not rewrite that evidence before any time
+            # has actually elapsed under the new key state.
+            return
         open_key, close_key = _GRIPPER_BANKS[arm]
         direction = int(open_key in self._held) - int(close_key in self._held)
         if direction > 0:

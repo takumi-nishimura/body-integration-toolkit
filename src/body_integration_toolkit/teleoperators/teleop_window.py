@@ -494,6 +494,20 @@ class TeleopWindow:
         events, self._events = self._events, []
         return events
 
+    def key_states(self) -> dict[str, bool]:
+        """Return the physical key state at the most recent event-queue drain."""
+        window = self._window
+        if window is None:
+            return {}
+        states = {
+            name: glfw.get_key(window, code) == glfw.PRESS
+            for code, name in _KEYS.items()
+        }
+        states["SHIFT"] = any(
+            glfw.get_key(window, code) == glfw.PRESS for code in _SHIFT_KEYS
+        )
+        return states
+
     def draw(self, status_text: str) -> None:
         """Render the current physics state and controls into the desktop framebuffer."""
         window = self._window

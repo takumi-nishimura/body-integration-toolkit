@@ -37,42 +37,61 @@ from ..trials import (
 class _KeyboardClock:
     """Pace fixed simulation ticks against absolute monotonic deadlines.
 
-    Replay short overruns using the last observed keys. If a poll or control
-    deadline is more than 250 ms (at least two periods) old, discard the wall
-    time debt and queued motion. The simulation clock remains contiguous.
+    Input polling is cheap compared with the control work, so every tick reads
+    the window even when the control deadline is already behind. A stall is
+    therefore an input observation gap (for example a blocking capture), not
+    ordinary deadline debt. Short deadline debt is still serviced one logical
+    period at a time so a slow draw cannot become one oversized command step.
+    After a true input gap the caller receives at most one period of held
+    integration time and must resynchronize the continuous key state instead
+    of replaying the unobserved interval.
     """
 
     def __init__(self, period_ns: int):
         self.period_ns = period_ns
         self.stall_ns = max(250_000_000, 2 * period_ns)
         self.deadline_ns = self.poll_ns = self.sample_ns = monotonic_ns()
+        self.host_poll_ns = self.poll_ns
 
     def read(
         self, window: TeleopWindow, *, waiting: bool
     ) -> tuple[list[tuple[str, bool]], int, int]:
-        """Return edges, the elapsed held interval and any discarded host lag."""
+        """Return edges, the effective held interval and any input gap."""
         now = monotonic_ns()
         if now < self.deadline_ns:
             sleep((self.deadline_ns - now) / 1e9)
-            now = monotonic_ns()
-        oldest = min(self.deadline_ns, self.poll_ns)
-        stall = 0
-        if (
-            not waiting
-            and self.deadline_ns + self.period_ns <= now <= oldest + self.stall_ns
-        ):
-            # Service missed deadlines using only the state observed before them.
-            # Read new edges as soon as the current tick is reached.
-            keys = []
+        previous_host_poll = self.host_poll_ns
+        keys = window.poll()
+        polled = monotonic_ns()
+        input_gap = polled - previous_host_poll
+        stall = input_gap if not waiting and input_gap > self.stall_ns else 0
+        if waiting or stall:
+            self.deadline_ns = polled
+
+        behind = (
+            not waiting and not stall and self.deadline_ns + self.period_ns <= polled
+        )
+        if behind and not keys:
+            # Keep an input-only catch-up tick on the next outstanding control
+            # deadline. The freshly polled key state is still applied every
+            # tick, but this pacing spreads short host jitter over multiple
+            # simulation steps instead of emitting one clamped large step.
+            # Edge-bearing polls use their physical observation time so press
+            # and release evidence remains honest.
             end = max(self.sample_ns, self.deadline_ns)
         else:
-            keys = window.poll()
-            end = self.poll_ns = monotonic_ns()
-            if end - oldest > self.stall_ns:
-                stall = end - oldest
-            if waiting or stall:
-                self.deadline_ns = end
-        elapsed = 0 if stall else end - self.sample_ns
+            end = polled
+        elapsed = max(0, end - self.sample_ns)
+        if stall:
+            # Events and held state cannot be placed inside an unobserved gap.
+            # Crediting at most one period keeps a currently held key responsive
+            # without turning the gap into a large unbounded motion step.
+            elapsed = min(elapsed, self.period_ns)
+        # poll_ns remains the timestamp of the logical input sample consumed by
+        # the control loop. host_poll_ns is the physical GLFW poll and is used
+        # only to detect input observation gaps.
+        self.poll_ns = end
+        self.host_poll_ns = polled
         self.sample_ns = end
         self.deadline_ns += self.period_ns
         return keys, elapsed, stall
@@ -366,16 +385,28 @@ def run_keyboard(
                 events = []
                 if stall:
                     events.append({"kind": "keyboard_stall", "host_lag_ns": stall})
-                # A blocking RGB capture can expire even a key state read this tick.
-                age = monotonic_ns() - clock.poll_ns
-                if age > clock.stall_ns:
-                    stall, elapsed = age, 0
+                # A blocking RGB capture makes this tick's control decision late.
+                # Drop only the overdue integration credit; the freshly observed
+                # key edges themselves remain valid input and are not discarded.
+                age = monotonic_ns() - clock.host_poll_ns
+                input_expired = age > clock.stall_ns
+                if input_expired:
+                    elapsed = 0
                     events.append(
                         {"kind": "keyboard_input_expired", "host_age_ns": age}
                     )
                 if stall:
                     adapter.clear_held()
-                    timing_notice = "    Input paused - press motion keys again"
+                    read_key_states = getattr(window, "key_states", None)
+                    snapshot = read_key_states() if callable(read_key_states) else None
+                    if snapshot is not None:
+                        adapter.sync_held(snapshot)
+                        timing_notice = "    Input resynchronized after host stall"
+                    else:
+                        # A test or embedding window may not expose physical key
+                        # state. In that case only a conservative released
+                        # baseline is safe; post-gap edges resume input below.
+                        timing_notice = "    Input paused - press motion keys again"
                 elif keys:
                     timing_notice = ""
                 # Close the interval with its previously observed velocity. Edges
@@ -387,9 +418,10 @@ def run_keyboard(
                     elapsed_ns=elapsed,
                 )
                 focus_lost = ("FOCUS_LOST", True) in active_keys
+                input_interrupted = bool(stall or input_expired)
                 resume_reference = False
                 if reference is not None:
-                    if stall or ending or focus_lost:
+                    if input_interrupted or ending or focus_lost:
                         reference.paused = True
                     elif not blocked and ("ENTER", True) in active_keys:
                         resume_reference = True
@@ -407,8 +439,14 @@ def run_keyboard(
                         continue
                     if key == "FOCUS_LOST":
                         adapter.clear_held()
-                    elif stall and key != "P":
-                        # Queued presses from an unobserved pause have unknown age.
+                    elif stall and KeyboardInput.is_input_key(key):
+                        # The first queue drained after an unobserved gap has no
+                        # edge timestamps. Continuous motion state was already
+                        # resynchronized to the current snapshot (or released when
+                        # no snapshot exists), so replaying these edges could
+                        # resurrect stale motion. Edges observed after resync are
+                        # fresh and are handled normally; discrete keys such as
+                        # Enter are safe to act on even in this first batch.
                         continue
                     elif down and key == "ENTER" and blocked:
                         if reference is not None and focus_lost:
@@ -491,7 +529,7 @@ def run_keyboard(
                 if (
                     not ending
                     and next_draw <= now
-                    and (now < clock.deadline_ns or stall)
+                    and (now < clock.deadline_ns or input_interrupted)
                 ):
                     if reference is not None:
                         feedback += "\n" + reference.status_text(blocked)
