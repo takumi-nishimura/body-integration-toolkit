@@ -214,6 +214,7 @@ class WeightedFusion:
             self._optional_losses: dict[str, str] = {}
             self._pending_rebases: set[str] = set()
             self._rebase_baselines: dict[str, Endpoint] = {}
+            self._last_settlement_ns: int | None = None
 
     def note_input_rebase(self, operator: str) -> None:
         """Authorize the next valid input generation as a calibration baseline."""
@@ -241,6 +242,7 @@ class WeightedFusion:
         *,
         outcome: str | None = None,
         reason: str = "",
+        settled_time_ns: int | None = None,
     ) -> bool:
         """Return True if this result settled the pending ID, including a matching failure."""
         if outcome not in (None, "accepted", "rejected", "unknown", "not_sent"):
@@ -258,6 +260,13 @@ class WeightedFusion:
             if sent_target is not None and not isinstance(sent_target, Pose):
                 raise TypeError("A matching acknowledgement requires a Pose or None")
             self._pending = None
+            # A rejection or timeout is still a backend settlement. Runtime passes
+            # the completion time of the send call; direct controller users that
+            # omit it retain the conservative pending-command start time.
+            settlement = (
+                pending.time_ns if settled_time_ns is None else index(settled_time_ns)
+            )
+            self._last_settlement_ns = max(pending.time_ns, settlement)
             if sent_target is None:
                 base = {
                     "rejected": "send_rejected",
@@ -377,7 +386,12 @@ class WeightedFusion:
     ) -> Decision:
         pending = self._pending
         base = pending or self._accepted
-        start_ns = base.time_ns if base is not None else time_ns
+        if pending is not None:
+            start_ns = pending.time_ns
+        elif self._last_settlement_ns is not None:
+            start_ns = self._last_settlement_ns
+        else:
+            start_ns = base.time_ns if base is not None else time_ns
         decision = Decision(
             time_ns,
             decision_ns,

@@ -1322,7 +1322,7 @@
             "delta_position_m": null,
             "delta_rotvec_rad": null,
             "inputs": {},
-            "interval_start_ns": 20000000,
+            "interval_start_ns": 0,
             "limited_target": null,
             "mode": "previous_target",
             "pending_command_id": null,

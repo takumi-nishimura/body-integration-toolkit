@@ -497,3 +497,70 @@ def test_delayed_rebase_generation_does_not_block_unaffected_input_motion():
     assert arrived.inputs["a"].delta_position_m == (0.0, 0.0, 0.0)
     assert arrived.inputs["b"].delta_position_m == (1.0, 0.0, 0.0)
     assert arrived.delta_position_m == (0.5, 0.0, 0.0)
+
+
+def realtime_controller() -> WeightedFusion:
+    return WeightedFusion(
+        mode="previous_target",
+        max_age_ns=20_000_000,
+        max_interval_ns=30_000_000,
+        max_rotation_rad=0.1,
+        max_step_m=0.004,
+    )
+
+
+def test_retriable_rejections_refresh_the_watchdog_for_one_second():
+    c = realtime_controller()
+    weights = {"a": 1.0}
+    accept(c, c.propose(0, {"a": sample("a", 0, 0)}, weights, Pose()))
+
+    for tick in range(1, 101):
+        time_ns = tick * 10_000_000
+        decision = c.propose(time_ns, {"a": sample("a", time_ns, tick)}, weights, None)
+        assert decision.status == "CANDIDATE"
+        assert decision.command_id is not None
+        assert c.acknowledge(
+            decision.command_id,
+            None,
+            outcome="rejected",
+            reason="path_clearance_violation",
+            settled_time_ns=time_ns,
+        )
+
+
+def test_late_retriable_settlement_starts_the_watchdog_at_settlement_time():
+    c = realtime_controller()
+    weights = {"a": 1.0}
+    accept(c, c.propose(0, {"a": sample("a", 0, 0)}, weights, Pose()))
+    pending = c.propose(10_000_000, {"a": sample("a", 10_000_000, 1)}, weights, None)
+    assert pending.command_id is not None
+    while_pending = c.propose(
+        25_000_000, {"a": sample("a", 25_000_000, 1.5)}, weights, None
+    )
+    assert while_pending.status == "PENDING"
+    assert c.acknowledge(
+        pending.command_id,
+        None,
+        outcome="rejected",
+        reason="path_clearance_violation",
+        settled_time_ns=25_000_000,
+    )
+
+    decision = c.propose(45_000_000, {"a": sample("a", 45_000_000, 2)}, weights, None)
+
+    assert decision.status == "CANDIDATE"
+    assert decision.reason != "interval_too_long"
+
+
+def test_unsettled_pending_command_still_trips_the_interval_watchdog():
+    c = realtime_controller()
+    weights = {"a": 1.0}
+    accept(c, c.propose(0, {"a": sample("a", 0, 0)}, weights, Pose()))
+    pending = c.propose(10_000_000, {"a": sample("a", 10_000_000, 1)}, weights, None)
+    assert pending.status == "CANDIDATE"
+
+    stalled = c.propose(50_000_000, {"a": sample("a", 50_000_000, 2)}, weights, None)
+
+    assert stalled.status == "HOLD"
+    assert stalled.reason == "interval_too_long"
+
