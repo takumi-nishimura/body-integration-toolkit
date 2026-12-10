@@ -49,12 +49,46 @@ def _predict_controlled_arrival(sim, goals, horizon_ns: int):
     return sim._predict_arm_arrival(goals, horizon_ns, check_fingers=True)
 
 
-def test_tick7574_stays_bounded_within_the_operational_rollout_window():
+def test_tick7574_stays_bounded_within_the_operational_rollout_window(monkeypatch):
+    from body_integration_toolkit.backends.sim import mujoco as backend_mujoco
+
+    preparations = []
+    original_prepare = backend_mujoco.prepare_xarm_batch
+
+    def preparation_spy(*args):
+        preparation = original_prepare(*args)
+        preparations.append(preparation)
+        return preparation
+
+    monkeypatch.setattr(backend_mujoco, "prepare_xarm_batch", preparation_spy)
+
     with prepared_mujoco_backend(
         dual_xarm7_arms(gripper=XARM7_GRIPPER),
         XARM7_ASSETS,
         batch_safety_config=dual_xarm7_safety(),
     ) as sim:
+        window_calls = []
+        rollout_calls = []
+        control_calls = []
+        original_window = sim._window_candidate_diagnostic
+        original_rollout = sim._rollout_diagnostic
+        original_controls = sim._controls_for_joints
+
+        def window_spy(items):
+            window_calls.append(items)
+            return original_window(items)
+
+        def rollout_spy(goals):
+            rollout_calls.append(goals)
+            return original_rollout(goals)
+
+        def controls_spy(goals):
+            control_calls.append(goals)
+            return original_controls(goals)
+
+        monkeypatch.setattr(sim, "_window_candidate_diagnostic", window_spy)
+        monkeypatch.setattr(sim, "_rollout_diagnostic", rollout_spy)
+        monkeypatch.setattr(sim, "_controls_for_joints", controls_spy)
         commands = _install_tick7574_state(sim)
         sim.set_batch_hand_motion_hint(False)
 
@@ -68,14 +102,27 @@ def test_tick7574_stays_bounded_within_the_operational_rollout_window():
         collision_model = prediction["batch"]["collision_model"]
         assert collision_model["gripper_motion_model"] == "bounded_at_snapshot"
         assert "motion_scaling" not in prediction
+        assert len(preparations) == 1
+        preparation = preparations[0]
+        assert preparation.write_authorized
+        assert window_calls == []
+        assert rollout_calls == [preparation.joints]
+        assert control_calls
+        assert all(call == preparation.joints for call in control_calls)
         fallback = prediction["bounded_fallback"]
-        assert fallback["unscaled_window_candidate"] == {
+        assert fallback["schema_version"] == 2
+        assert fallback["bounded_attempt"] == {
+            "attempted": True,
+            "write_authorized": True,
+        }
+        assert fallback["certified_window_candidate"] == {
             "attempted": True,
             "failed": False,
         }
-        assert fallback["post_certification_rollout"] == {
+        assert fallback["full_envelope_fallback"] == {
             "attempted": False,
-            "failed": False,
+            "trigger": None,
+            "write_authorized": False,
         }
         json.dumps(fallback, allow_nan=False)
 

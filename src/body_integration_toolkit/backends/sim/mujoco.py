@@ -80,6 +80,40 @@ _BOUNDED_ENTRY_GATE_CHECKS = (
     "finger_geometry_available",
     "finger_speed_within_limit",
 )
+_BOUNDED_FULL_RETRY_REASONS = frozenset(
+    {
+        "path_clearance_violation",
+        "sweep_uncertainty_unresolved",
+        "configuration_check_budget_exhausted",
+        "tcp_outside_workspace_bounds",
+        "ik_no_convergence",
+    }
+)
+# These per-arm receipts mean only that the arm was not independently evaluated
+# after another arm's operational batch rejection. Keep the certification retry
+# taxonomy separate from the controller's broader rebase taxonomy so a future
+# controller-operational reason cannot silently authorize a fallback retry.
+_BOUNDED_FULL_RETRY_COMPANION_REASONS = frozenset(
+    {
+        "batch_rejected_by_other_arm",
+        "batch_not_evaluated_after_bounds_reject",
+    }
+)
+_BOUNDED_FULL_RETRY_PER_ARM_REASONS = (
+    _BOUNDED_FULL_RETRY_REASONS | _BOUNDED_FULL_RETRY_COMPANION_REASONS
+)
+
+
+def _bounded_rejection_full_retryable(preparation) -> bool:
+    if preparation.reason not in _BOUNDED_FULL_RETRY_REASONS:
+        return False
+    rejections = preparation.rejections
+    if not rejections:
+        return False
+    return all(
+        rejection.reason in _BOUNDED_FULL_RETRY_PER_ARM_REASONS
+        for rejection in rejections
+    )
 
 
 @dataclass(frozen=True)
@@ -626,9 +660,66 @@ class MujocoBackend:
                 evidence["target_id"] = diagnostic.target_id
         return evidence
 
+    @staticmethod
+    def _bounded_attempt_evidence(preparation) -> dict[str, Any]:
+        evidence = {
+            "attempted": True,
+            "write_authorized": preparation.write_authorized,
+        }
+        if preparation.reason:
+            evidence["reason"] = preparation.reason
+        scaling = preparation.evidence.get("motion_scaling")
+        if isinstance(scaling, Mapping):
+            for key in (
+                "certificate",
+                "fraction",
+                "original_reason",
+                "fraction_space",
+                "search",
+                "iterations",
+                "escape_margin_m",
+            ):
+                if key in scaling:
+                    evidence[key] = scaling[key]
+        escape = preparation.evidence.get("escape_acceptance")
+        if isinstance(escape, Mapping):
+            escape_summary = {}
+            for key in (
+                "kind",
+                "comparison",
+                "static_certified_clearance_m",
+                "tolerance_m",
+                "escape_margin_m",
+                "path_certified_clearance_m",
+                "standard_reason",
+            ):
+                if key in escape:
+                    escape_summary[key] = escape[key]
+            if escape_summary:
+                evidence["escape_acceptance"] = escape_summary
+        return evidence
+
+    def _prepare_full_envelope_fallback(self, items, trigger, bounded_evidence):
+        batch_safety_config = self._config_for_model("full_travel_envelope")
+        preparation = prepare_xarm_batch(
+            items,
+            self._safety_mirror,
+            self._batch_inspector,
+            batch_safety_config,
+        )
+        if bounded_evidence is not None:
+            fallback = {
+                "attempted": True,
+                "trigger": trigger,
+                "write_authorized": preparation.write_authorized,
+            }
+            if preparation.reason:
+                fallback["reason"] = preparation.reason
+            bounded_evidence["full_envelope_fallback"] = fallback
+        return batch_safety_config, preparation
+
     def _window_candidate_diagnostic(self, items):
-        # Choose the inspection model before the collision inspector can reject
-        # a long sweep. Only its eventual atomic verdict authorizes any write.
+        """Solve and roll out the unscaled endpoint as a diagnostic helper."""
         goals = {}
         for command in items:
             arm = self._arms[command.target_id]
@@ -643,10 +734,6 @@ class MujocoBackend:
         if diagnostic.valid:
             return goals, diagnostic
         return None, diagnostic
-
-    def _window_candidate(self, items):
-        candidate, _ = self._window_candidate_diagnostic(items)
-        return candidate
 
     def _rollout_diagnostic(self, goals) -> _BoundedRolloutDiagnostic:
         """Check one joint-goal set's arrival and finger drift on a rollout."""
@@ -895,12 +982,19 @@ class MujocoBackend:
             hand_motion_hint
         )
         if bounded_evidence is not None:
-            bounded_evidence["unscaled_window_candidate"] = self._rollout_evidence(
+            bounded_evidence["schema_version"] = 2
+            bounded_evidence["bounded_attempt"] = {
+                "attempted": False,
+                "write_authorized": False,
+            }
+            bounded_evidence["certified_window_candidate"] = self._rollout_evidence(
                 False
             )
-            bounded_evidence["post_certification_rollout"] = self._rollout_evidence(
-                False
-            )
+            bounded_evidence["full_envelope_fallback"] = {
+                "attempted": False,
+                "trigger": None,
+                "write_authorized": False,
+            }
         items = validated_arm_commands(commands)
         preflight = []
         for command in items:
@@ -934,42 +1028,52 @@ class MujocoBackend:
             )
             return BatchSendResult(results, False, hand_reason)
 
-        candidate = None
         if gripper_motion_model(batch_safety_config) == "bounded_at_snapshot":
-            candidate, candidate_diagnostic = self._window_candidate_diagnostic(items)
+            preparation = prepare_xarm_batch(
+                items,
+                self._safety_mirror,
+                self._batch_inspector,
+                batch_safety_config,
+            )
             if bounded_evidence is not None:
-                bounded_evidence["unscaled_window_candidate"] = self._rollout_evidence(
-                    True, candidate_diagnostic
+                bounded_evidence["bounded_attempt"] = self._bounded_attempt_evidence(
+                    preparation
                 )
-            if candidate is None:
-                batch_safety_config = self._config_for_model("full_travel_envelope")
-        preparation = prepare_xarm_batch(
-            items,
-            self._safety_mirror,
-            self._batch_inspector,
-            batch_safety_config,
-        )
-        if (
-            candidate is not None
-            and preparation.write_authorized
-            and preparation.joints != candidate
-        ):
-            # Motion scaling or a custom inspector can produce joints that differ
-            # from the candidate. The certified write is still bounded-eligible if
-            # the rollout validates the joints actually being written.
-            post_certification = self._rollout_diagnostic(preparation.joints)
-            if bounded_evidence is not None:
-                bounded_evidence["post_certification_rollout"] = self._rollout_evidence(
-                    True, post_certification
+            if preparation.write_authorized:
+                certified_rollout = self._rollout_diagnostic(preparation.joints)
+                if bounded_evidence is not None:
+                    bounded_evidence["certified_window_candidate"] = (
+                        self._rollout_evidence(True, certified_rollout)
+                    )
+                if not certified_rollout.valid:
+                    batch_safety_config, preparation = (
+                        self._prepare_full_envelope_fallback(
+                            items, "certified_rollout_failed", bounded_evidence
+                        )
+                    )
+            elif _bounded_rejection_full_retryable(preparation):
+                batch_safety_config, preparation = self._prepare_full_envelope_fallback(
+                    items, "bounded_preparation_rejected", bounded_evidence
                 )
-            if not post_certification.valid:
-                batch_safety_config = self._config_for_model("full_travel_envelope")
-                preparation = prepare_xarm_batch(
-                    items,
-                    self._safety_mirror,
-                    self._batch_inspector,
-                    batch_safety_config,
-                )
+            else:
+                if bounded_evidence is not None:
+                    bounded_evidence["full_envelope_fallback"] = {
+                        "attempted": False,
+                        "trigger": "bounded_preparation_rejected",
+                        "write_authorized": False,
+                        "skipped_reason": "non_retriable_rejection",
+                    }
+        elif bounded_evidence is not None:
+            batch_safety_config, preparation = self._prepare_full_envelope_fallback(
+                items, "entry_gate", bounded_evidence
+            )
+        else:
+            preparation = prepare_xarm_batch(
+                items,
+                self._safety_mirror,
+                self._batch_inspector,
+                batch_safety_config,
+            )
         if bounded_evidence is not None:
             bounded_evidence["selected_gripper_motion_model"] = gripper_motion_model(
                 batch_safety_config
