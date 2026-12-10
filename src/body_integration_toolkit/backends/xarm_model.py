@@ -21,13 +21,13 @@ from scipy.spatial import ConvexHull, QhullError
 from scipy.spatial.transform import Rotation
 
 from ..bodies.assets import BodyAssets, XmlAsset, resolve_body_assets
+from ..bodies.hand import XARM_GRIPPER_DRIVER_TRAVEL_RAD, XARM_GRIPPER_MODEL
+from ..bodies.head_camera import OVERVIEW_GROUP, HeadCameraRig
 from ..body_safety import (
     XArmBatchInspection,
     XArmBatchTargetInspection,
     XArmSafetyConfig,
 )
-from ..bodies.hand import XARM_GRIPPER_DRIVER_TRAVEL_RAD, XARM_GRIPPER_MODEL
-from ..bodies.head_camera import OVERVIEW_GROUP, HeadCameraRig
 from ..contracts import Arm, CameraMount, Pose
 
 # The MuJoCo wheel exports native bindings without Python type stubs.
@@ -914,7 +914,7 @@ def _geom_local_points(model: mj.MjModel, geom: int) -> np.ndarray:
         if len(vertices) > 128:
             try:
                 vertices = vertices[ConvexHull(vertices).vertices]
-            except Exception:
+            except Exception:  # noqa: BLE001, S110
                 # A degenerate mesh is still bounded conservatively by all vertices.
                 pass
         return np.asarray(vertices, dtype=float)
@@ -957,7 +957,7 @@ class _SafetyModelGeometry:
         ]
 
         self.coefficients: dict[str, np.ndarray] = {}
-        for arm_id, binding in arms.items():
+        for arm_id in arms:
             coefficients = np.zeros((model.ngeom, 7))
             joints = [model.joint(f"{arm_id}/joint{i}").id for i in range(1, 8)]
             for column, joint in enumerate(joints):
@@ -1578,6 +1578,57 @@ def _signed_aabb_distance_lower_bound(
     return sqrt(separation_sq)
 
 
+def _signed_aabb_distance_lower_bound_values(
+    min1x: float,
+    min1y: float,
+    min1z: float,
+    max1x: float,
+    max1y: float,
+    max1z: float,
+    min2x: float,
+    min2y: float,
+    min2z: float,
+    max2x: float,
+    max2y: float,
+    max2z: float,
+) -> float:
+    """Unrolled scalar form of ``_signed_aabb_distance_lower_bound``."""
+    separation_sq = 0.0
+    overlapping = True
+    shortest_escape = float("inf")
+
+    gap1 = min1x - max2x
+    gap2 = min2x - max1x
+    positive_gap = max(gap1, gap2)
+    if positive_gap > 0.0:
+        overlapping = False
+        separation_sq += positive_gap * positive_gap
+    else:
+        shortest_escape = min(shortest_escape, max2x - min1x, max1x - min2x)
+
+    gap1 = min1y - max2y
+    gap2 = min2y - max1y
+    positive_gap = max(gap1, gap2)
+    if positive_gap > 0.0:
+        overlapping = False
+        separation_sq += positive_gap * positive_gap
+    else:
+        shortest_escape = min(shortest_escape, max2y - min1y, max1y - min2y)
+
+    gap1 = min1z - max2z
+    gap2 = min2z - max1z
+    positive_gap = max(gap1, gap2)
+    if positive_gap > 0.0:
+        overlapping = False
+        separation_sq += positive_gap * positive_gap
+    else:
+        shortest_escape = min(shortest_escape, max2z - min1z, max1z - min2z)
+
+    if overlapping:
+        return -shortest_escape
+    return sqrt(separation_sq)
+
+
 def _signed_aabb_distance_lower_bounds(
     minimum: np.ndarray,
     maximum: np.ndarray,
@@ -1709,7 +1760,7 @@ class XArmBatchCertificationSession:
         self._env_world_basis_cache: dict[
             tuple[int, float | None], tuple[float, float, float, float, float, float]
         ] = {}
-        self._arm_qpos_cache: dict[tuple[str, float], np.ndarray] = {}
+        self._arm_qpos_cache: dict[str, dict[float, np.ndarray]] = {}
         self._broadphase_pair_cache: dict[
             tuple[int, float | None, float | None, bool], tuple[float, float]
         ] = {}
@@ -1911,7 +1962,7 @@ class XArmBatchCertificationSession:
             moving,
         )
         for arm_id in moving:
-            self._arm_qpos_cache[(arm_id, 0.0)] = initial[arm_id]
+            self._arm_qpos_cache.setdefault(arm_id, {})[0.0] = initial[arm_id]
 
     def _snapshot_rejection(self) -> XArmBatchInspection:
         return self._batch(
@@ -2171,11 +2222,24 @@ class XArmBatchCertificationSession:
         pair_envelope_scalar_tuple = geometry_checked.pair_envelope_scalar_tuple
         pair_settled_bounds = geometry_checked.pair_settled_bounds
         pair_settled_bounds_tuple = geometry_checked.pair_settled_bounds_tuple
+        if use_full_envelope:
+            pair_broadphase_envelopes = pair_envelope_scalar_tuple
+        elif use_settled_bound:
+            pair_broadphase_envelopes = pair_settled_bounds_tuple
+        else:
+            pair_broadphase_envelopes = (0.0,) * pair_count
+        margin_override_active = clearance_margin_override_m is not None
         aabb_centers = geometry_checked.geom_aabb_centers
         aabb_halves = geometry_checked.geom_aabb_halves
         geom_aabb_tuples = geometry_checked.geom_aabb_tuples
         independent_arms = geometry_checked.arms_kinematically_independent
-        moving_set = frozenset(moving)
+        moving_count = len(moving)
+        moving_positions = {arm_id: index for index, arm_id in enumerate(moving)}
+        pair_t1_positions = tuple(moving_positions.get(pair.arm1, -1) for pair in pairs)
+        pair_t2_positions = tuple(
+            -2 if pair.arm2 is None else moving_positions.get(pair.arm2, -1)
+            for pair in pairs
+        )
         arm_positions = {
             arm_id: index for index, arm_id in enumerate(geometry_checked.arm_order)
         }
@@ -2190,8 +2254,6 @@ class XArmBatchCertificationSession:
                 geometry_checked.pair_arm2 == arm_index, geom_disp[pair_geom2], 0.0
             )
             arm_pair_displacements[arm_id] = pair_disp
-        arm_pair_displacements_list: dict[str, list[float]] | None = None
-
         moving_mask = np.zeros(pair_count, dtype=bool)
         for arm_id in moving:
             arm_index = arm_positions[arm_id]
@@ -2199,6 +2261,7 @@ class XArmBatchCertificationSession:
                 geometry_checked.pair_arm2 == arm_index
             )
         stationary_mask = ~moving_mask
+        stationary_mask_tuple = tuple(bool(v) for v in stationary_mask)
         moving_pair_indices = (
             np.flatnonzero(moving_mask) if moving else all_pair_indices
         )
@@ -2209,6 +2272,8 @@ class XArmBatchCertificationSession:
 
         fromto = np.empty(6, dtype=float)
         empty_indices = np.empty(0, dtype=int)
+        all_pair_key = tuple(all_pair_indices.tolist())
+        moving_pair_key = tuple(moving_pair_indices.tolist())
         zero_all_envelopes = (
             np.zeros(pair_count, dtype=float)
             if not use_full_envelope and not use_settled_bound
@@ -2225,20 +2290,26 @@ class XArmBatchCertificationSession:
         geom_aabb_cache = self._geom_aabb_cache
         env_world_basis_cache = self._env_world_basis_cache
         arm_qpos_cache = self._arm_qpos_cache
-        arm_qpos_targets: dict[str, slice | np.ndarray] = {}
+        moving_qpos_targets: list[slice | np.ndarray] = []
+        moving_initial: list[np.ndarray] = []
+        moving_deltas: list[np.ndarray] = []
+        moving_qpos_cache: list[dict[float, np.ndarray]] = []
         for arm_id in moving:
             qpos_idx = mirror.arms[arm_id].qpos
             if len(qpos_idx) > 0 and np.array_equal(
                 qpos_idx, np.arange(int(qpos_idx[0]), int(qpos_idx[0]) + len(qpos_idx))
             ):
-                arm_qpos_targets[arm_id] = slice(
-                    int(qpos_idx[0]), int(qpos_idx[0]) + len(qpos_idx)
+                moving_qpos_targets.append(
+                    slice(int(qpos_idx[0]), int(qpos_idx[0]) + len(qpos_idx))
                 )
             else:
-                arm_qpos_targets[arm_id] = qpos_idx
+                moving_qpos_targets.append(qpos_idx)
+            moving_initial.append(initial[arm_id])
+            moving_deltas.append(deltas[arm_id])
+            moving_qpos_cache.append(arm_qpos_cache.setdefault(arm_id, {}))
 
         scratch.qpos[:] = source.qpos
-        scratch_arm_t: dict[str, float] = {arm_id: 0.0 for arm_id in moving}
+        scratch_arm_t = [0.0] * moving_count
         scratch_kin_key: tuple[float, ...] | None = None
         scratch_geom_xpos = scratch.geom_xpos
         scratch_geom_xmat = scratch.geom_xmat
@@ -2248,15 +2319,34 @@ class XArmBatchCertificationSession:
             nonlocal scratch_kin_key
             if scratch_kin_key == kin_key:
                 return
-            for arm_id, t_val in zip(moving, kin_key, strict=True):
-                if t_val != scratch_arm_t[arm_id]:
-                    q_key = (arm_id, t_val)
-                    q_vals = arm_qpos_cache.get(q_key)
+            if moving_count == 2:
+                t0, t1 = kin_key
+                if t0 != scratch_arm_t[0]:
+                    q_vals = moving_qpos_cache[0].get(t0)
                     if q_vals is None:
-                        q_vals = initial[arm_id] + t_val * deltas[arm_id]
-                        arm_qpos_cache[q_key] = q_vals
-                    scratch.qpos[arm_qpos_targets[arm_id]] = q_vals
-                    scratch_arm_t[arm_id] = t_val
+                        q_vals = moving_initial[0] + t0 * moving_deltas[0]
+                        moving_qpos_cache[0][t0] = q_vals
+                    scratch.qpos[moving_qpos_targets[0]] = q_vals
+                    scratch_arm_t[0] = t0
+                if t1 != scratch_arm_t[1]:
+                    q_vals = moving_qpos_cache[1].get(t1)
+                    if q_vals is None:
+                        q_vals = moving_initial[1] + t1 * moving_deltas[1]
+                        moving_qpos_cache[1][t1] = q_vals
+                    scratch.qpos[moving_qpos_targets[1]] = q_vals
+                    scratch_arm_t[1] = t1
+            else:
+                for arm_index, t_val in enumerate(kin_key):
+                    if t_val != scratch_arm_t[arm_index]:
+                        q_vals = moving_qpos_cache[arm_index].get(t_val)
+                        if q_vals is None:
+                            q_vals = (
+                                moving_initial[arm_index]
+                                + t_val * moving_deltas[arm_index]
+                            )
+                            moving_qpos_cache[arm_index][t_val] = q_vals
+                        scratch.qpos[moving_qpos_targets[arm_index]] = q_vals
+                        scratch_arm_t[arm_index] = t_val
             mj.mj_kinematics(model, scratch)
             scratch_kin_key = kin_key
 
@@ -2289,6 +2379,38 @@ class XArmBatchCertificationSession:
                 scratch, envelope, np.array((dx, dy, dz), dtype=float)
             )
 
+        def planar_env_width_unit(
+            kin_key: tuple[float, ...],
+            geom_id: int,
+            envelope: _GripperEnvelope | None,
+            t_key: float | None,
+            dx: float,
+            dy: float,
+            dz: float,
+        ) -> float:
+            if envelope is None:
+                return 0.0
+            ps = envelope.planar_support
+            if ps is None:
+                return env_width_unit(kin_key, geom_id, envelope, t_key, dx, dy, dz)
+            b_key = (geom_id, t_key)
+            wb = env_world_basis_cache.get(b_key)
+            if wb is None:
+                ensure_kinematics(kin_key)
+                wb = ps.world_basis(scratch_xmat[envelope.base_body].tolist())
+                env_world_basis_cache[b_key] = wb
+            wb0, wb1, wb2, wb3, wb4, wb5 = wb
+            a = wb0 * dx + wb1 * dy + wb2 * dz
+            b = wb3 * dx + wb4 * dy + wb5 * dz
+            idx = bisect_left(ps.normal_angles, atan2(b, a))
+            return abs(ps.pts_x[idx] * a + ps.pts_y[idx] * b) + ps.slack_m
+
+        width_for_envelope = (
+            planar_env_width_unit
+            if independent_arms and geometry_checked._all_envelopes_planar
+            else env_width_unit
+        )
+
         def geom_aabb_cached(
             kin_key: tuple[float, ...],
             geom_id: int,
@@ -2305,13 +2427,13 @@ class XArmBatchCertificationSession:
                 geom_id
             ].tolist()
             cx, cy, cz, hx, hy, hz = geom_aabb_tuples[geom_id]
-            minx, maxx = _world_aabb_axis_bounds(
+            minx, maxx = _world_aabb_axis_bounds_scalar(
                 px, r00, r01, r02, cx, cy, cz, hx, hy, hz
             )
-            miny, maxy = _world_aabb_axis_bounds(
+            miny, maxy = _world_aabb_axis_bounds_scalar(
                 py, r10, r11, r12, cx, cy, cz, hx, hy, hz
             )
-            minz, maxz = _world_aabb_axis_bounds(
+            minz, maxz = _world_aabb_axis_bounds_scalar(
                 pz, r20, r21, r22, cx, cy, cz, hx, hy, hz
             )
             box = (
@@ -2326,6 +2448,43 @@ class XArmBatchCertificationSession:
                 geom_aabb_cache[(geom_id, t_key)] = box
             return box
 
+        pair_displacement_list_cache: dict[tuple[float, ...], list[float]] = {}
+        pair_displacement_array_cache: dict[tuple[float, ...], np.ndarray] = {}
+
+        def pair_displacements_list_for(
+            radii: tuple[float, ...],
+        ) -> list[float]:
+            cached_row = pair_displacement_list_cache.get(radii)
+            if cached_row is not None:
+                return cached_row
+            row = [0.0] * pair_count
+            for arm_index, arm_id in enumerate(moving):
+                arm_radius = radii[arm_index]
+                if arm_radius > 0.0:
+                    arm_row = arm_pair_displacements[arm_id].tolist()
+                    for pair_index in range(pair_count):
+                        row[pair_index] += arm_radius * arm_row[pair_index]
+            pair_displacement_list_cache[radii] = row
+            return row
+
+        def pair_displacements_array_for(radii: tuple[float, ...]) -> np.ndarray:
+            cached_row = pair_displacement_array_cache.get(radii)
+            if cached_row is not None:
+                return cached_row
+            row: np.ndarray | None = None
+            for arm_index, arm_id in enumerate(moving):
+                arm_radius = radii[arm_index]
+                if arm_radius > 0.0:
+                    term = arm_radius * arm_pair_displacements[arm_id]
+                    if row is None:
+                        row = term
+                    else:
+                        row += term
+            if row is None:
+                row = np.zeros(pair_count, dtype=float)
+            pair_displacement_array_cache[radii] = row
+            return row
+
         def scan_configuration_uncached(
             parameters: dict[str, float],
             radius: dict[str, float],
@@ -2333,6 +2492,8 @@ class XArmBatchCertificationSession:
             *,
             record_stationary: bool = False,
             complete_static_scan: bool = False,
+            parameter_values: tuple[float, ...] | None = None,
+            radius_values: tuple[float, ...] | None = None,
         ) -> tuple[
             str,
             np.ndarray,
@@ -2343,19 +2504,282 @@ class XArmBatchCertificationSession:
             """Scan one cell center over ``active_indices`` and classify its certificate."""
             nonlocal violation, unsupported, budget_reason
             nonlocal stationary_worst, stationary_pair, stationary_certified
-            nonlocal arm_pair_displacements_list
 
             active_count = len(active_indices)
             if active_count == 0:
                 return "safe", active_indices, None, float("inf"), None
 
-            kin_key = tuple(parameters.get(arm_id, 0.0) for arm_id in moving)
+            if parameter_values is None:
+                kin_key = tuple(parameters.get(arm_id, 0.0) for arm_id in moving)
+            else:
+                kin_key = parameter_values
+            if radius_values is None:
+                radius_values = tuple(
+                    float(radius.get(arm_id, 0.0)) for arm_id in moving
+                )
+            radius_is_zero = all(value == 0.0 for value in radius_values)
 
             safe_worst = float("inf")
             safe_worst_spec: tuple[int, float, float, float, str] | None = None
             local_stationary_worst = float("inf")
             local_stationary_spec: tuple[int, float, float, float, str] | None = None
             failed_entries: list[tuple[int, float, float]] = []
+
+            if active_count == 1:
+                pair_index = int(active_indices[0])
+                pair = pairs[pair_index]
+                t1_pos = pair_t1_positions[pair_index]
+                t1_key = kin_key[t1_pos] if t1_pos >= 0 else None
+                t2_pos = pair_t2_positions[pair_index]
+                t2_key = kin_key[t2_pos] if t2_pos >= 0 else None
+                broadphase_key = (
+                    pair_index,
+                    t1_key,
+                    t2_key,
+                    margin_override_active,
+                )
+                pair_broadphase = (
+                    self._broadphase_pair_cache.get(broadphase_key)
+                    if independent_arms
+                    else None
+                )
+                if pair_broadphase is None:
+                    if independent_arms:
+                        box1 = geom_aabb_cache.get((pair.geom1, t1_key))
+                        box2 = geom_aabb_cache.get((pair.geom2, t2_key))
+                    else:
+                        box1 = None
+                        box2 = None
+                    if box1 is None:
+                        box1 = geom_aabb_cached(kin_key, pair.geom1, t1_key)
+                    if box2 is None:
+                        box2 = geom_aabb_cached(kin_key, pair.geom2, t2_key)
+                    min1x, min1y, min1z, max1x, max1y, max1z = box1
+                    min2x, min2y, min2z, max2x, max2y, max2z = box2
+                    sx = max(min1x - max2x, min2x - max1x, 0.0)
+                    sy = max(min1y - max2y, min2y - max1y, 0.0)
+                    sz = max(min1z - max2z, min2z - max1z, 0.0)
+
+                    if margin_override_active:
+                        aabb_dist = _signed_aabb_distance_lower_bound_values(
+                            min1x,
+                            min1y,
+                            min1z,
+                            max1x,
+                            max1y,
+                            max1z,
+                            min2x,
+                            min2y,
+                            min2z,
+                            max2x,
+                            max2y,
+                            max2z,
+                        )
+                    else:
+                        aabb_d2 = sx * sx + sy * sy + sz * sz
+                        aabb_dist = sqrt(aabb_d2)
+                    pair_env = pair_broadphase_envelopes[pair_index]
+                    if independent_arms:
+                        self._broadphase_pair_cache[broadphase_key] = (
+                            aabb_dist,
+                            pair_env,
+                        )
+                else:
+                    aabb_dist, pair_env = pair_broadphase
+
+                pair_disp = pair_displacements_list_for(radius_values)[pair_index]
+                thresh = margin + pair_disp + pair_env
+                uncertain_spec: tuple[int, float, float, float] | None = None
+                if aabb_dist > thresh:
+                    certified = aabb_dist - pair_env - pair_disp
+                    safe_worst = certified
+                    safe_worst_spec = (
+                        pair_index,
+                        aabb_dist,
+                        pair_env,
+                        pair_disp,
+                        "oriented_aabb_lower_bound",
+                    )
+                    if record_stationary and stationary_mask_tuple[pair_index]:
+                        local_stationary_worst = certified
+                        local_stationary_spec = (
+                            pair_index,
+                            aabb_dist,
+                            pair_env,
+                            pair_disp,
+                            "oriented_aabb_lower_bound",
+                        )
+                else:
+                    t1 = kin_key[t1_pos] if t1_pos >= 0 else 0.0
+                    if t2_pos == -2:
+                        t2 = None
+                    elif t2_pos >= 0:
+                        t2 = kin_key[t2_pos]
+                    else:
+                        t2 = 0.0
+                    cache_key = (pair_index, t1, t2)
+                    cached = exact_pair_cache.get(cache_key)
+                    if cached is not None:
+                        distance, envelope = cached
+                    else:
+                        if state.distance_queries >= safety_config.max_distance_queries:
+                            budget_reason = "distance_query_budget_exhausted"
+                            return "budget", empty_indices, None, safe_worst, None
+                        ensure_kinematics(kin_key)
+                        state.distance_queries += 1
+                        fromto.fill(0.0)
+                        try:
+                            distance = float(
+                                mj.mj_geomDistance(
+                                    model, scratch, pair.geom1, pair.geom2, 0.5, fromto
+                                )
+                            )
+                        # MuJoCo raises for unsupported pairs.
+                        except Exception as error:  # noqa: BLE001
+                            unsupported = f"{type(error).__name__}: {error}"
+                            return "unsupported", empty_indices, None, safe_worst, None
+                        if use_full_envelope:
+                            if distance >= 1e-12:
+                                f0, f1, f2, f3, f4, f5 = fromto.tolist()
+                                dx = f3 - f0
+                                dy = f4 - f1
+                                dz = f5 - f2
+                                norm = sqrt(dx * dx + dy * dy + dz * dz)
+                                if norm > 1e-12:
+                                    inv = 1.0 / norm
+                                    envelope1 = pair_env1[pair_index]
+                                    envelope2 = pair_env2[pair_index]
+                                    envelope = 0.0
+                                    if envelope1 is not None:
+                                        envelope = width_for_envelope(
+                                            kin_key,
+                                            pair.geom1,
+                                            envelope1,
+                                            t1_key,
+                                            dx * inv,
+                                            dy * inv,
+                                            dz * inv,
+                                        )
+                                    if envelope2 is not None:
+                                        envelope += width_for_envelope(
+                                            kin_key,
+                                            pair.geom2,
+                                            envelope2,
+                                            t2_key,
+                                            dx * inv,
+                                            dy * inv,
+                                            dz * inv,
+                                        )
+                                else:
+                                    envelope = pair_envelope_scalar_tuple[pair_index]
+                            else:
+                                envelope = pair_envelope_scalar_tuple[pair_index]
+                        else:
+                            envelope = pair_env
+                        exact_pair_cache[cache_key] = (distance, envelope)
+
+                    certified = distance - envelope - pair_disp
+                    exact_center_violation = distance <= margin + envelope
+                    if (
+                        not exact_center_violation
+                        and pair_disp == 0.0
+                        and radius_is_zero
+                        and certified <= margin
+                    ):
+                        # At zero radius the violation and uncertainty predicates are
+                        # the same exact-arithmetic inequality. Treat their last-ulp
+                        # floating-point disagreement as the violating case rather
+                        # than allowing an exact endpoint to remain merely uncertain.
+                        exact_center_violation = True
+                    if exact_center_violation:
+                        pair_violation = _pair_evidence(
+                            model,
+                            pair,
+                            distance,
+                            envelope,
+                            pair_disp,
+                            parameters,
+                            geom_names=geom_names,
+                        )
+                        if not complete_static_scan:
+                            violation = pair_violation
+                            return "violation", empty_indices, None, safe_worst, None
+                        if certified < float("inf"):
+                            violation = pair_violation
+                            if certified < state.worst_certified_clearance:
+                                state.worst_certified_clearance = certified
+                                state.worst_pair = pair_violation
+                            return "violation", empty_indices, None, safe_worst, None
+                    if certified <= margin:
+                        uncertain_spec = (pair_index, distance, envelope, pair_disp)
+                    else:
+                        safe_worst = certified
+                        safe_worst_spec = (
+                            pair_index,
+                            distance,
+                            envelope,
+                            pair_disp,
+                            "mujoco_geom_distance",
+                        )
+                        if record_stationary and stationary_mask_tuple[pair_index]:
+                            local_stationary_worst = certified
+                            local_stationary_spec = (
+                                pair_index,
+                                distance,
+                                envelope,
+                                pair_disp,
+                                "mujoco_geom_distance",
+                            )
+
+                safe_pair_ev: dict[str, object] | None = None
+                if safe_worst_spec is not None:
+                    p_idx, dist_m, env_m, disp_m, src = safe_worst_spec
+                    safe_pair_ev = _pair_evidence(
+                        model,
+                        pairs[p_idx],
+                        dist_m,
+                        env_m,
+                        disp_m,
+                        parameters,
+                        distance_source=src,
+                        geom_names=geom_names,
+                    )
+
+                if record_stationary:
+                    stationary_worst = local_stationary_worst
+                    if local_stationary_spec is not None:
+                        p_idx, dist_m, env_m, disp_m, src = local_stationary_spec
+                        stationary_pair = _pair_evidence(
+                            model,
+                            pairs[p_idx],
+                            dist_m,
+                            env_m,
+                            disp_m,
+                            parameters,
+                            distance_source=src,
+                            geom_names=geom_names,
+                        )
+                    stationary_certified = True
+
+                if uncertain_spec is not None:
+                    p_idx, dist_m, env_m, disp_m = uncertain_spec
+                    uncertain_ev = _pair_evidence(
+                        model,
+                        pairs[p_idx],
+                        dist_m,
+                        env_m,
+                        disp_m,
+                        parameters,
+                        geom_names=geom_names,
+                    )
+                    return (
+                        "uncertain",
+                        np.array((pair_index,), dtype=int),
+                        uncertain_ev,
+                        safe_worst,
+                        safe_pair_ev,
+                    )
+                return "safe", empty_indices, None, safe_worst, safe_pair_ev
 
             # Pre-narrowphase culling intentionally uses only the direction-
             # independent scalar envelope. The separating direction of the containing
@@ -2364,34 +2788,19 @@ class XArmBatchCertificationSession:
             # sound only after mj_geomDistance has supplied that actual closest-point
             # direction.
             if active_count <= 16:
-                if arm_pair_displacements_list is None:
-                    arm_pair_displacements_list = {
-                        arm_id: arr.tolist()
-                        for arm_id, arr in arm_pair_displacements.items()
-                    }
-                moving_arm_radii: list[tuple[float, list[float]]] = [
-                    (arm_radius, arm_pair_displacements_list[arm_id])
-                    for arm_id in moving
-                    if (arm_radius := radius.get(arm_id, 0.0)) > 0.0
-                ]
+                pair_displacement_row = pair_displacements_list_for(radius_values)
 
                 for pair_index in active_indices.tolist():
                     pair = pairs[pair_index]
-                    t1_key = (
-                        parameters.get(pair.arm1, 0.0)
-                        if pair.arm1 in moving_set
-                        else None
-                    )
-                    t2_key = (
-                        parameters.get(pair.arm2, 0.0)
-                        if pair.arm2 is not None and pair.arm2 in moving_set
-                        else None
-                    )
+                    t1_pos = pair_t1_positions[pair_index]
+                    t1_key = kin_key[t1_pos] if t1_pos >= 0 else None
+                    t2_pos = pair_t2_positions[pair_index]
+                    t2_key = kin_key[t2_pos] if t2_pos >= 0 else None
                     broadphase_key = (
                         pair_index,
                         t1_key,
                         t2_key,
-                        clearance_margin_override_m is not None,
+                        margin_override_active,
                     )
                     pair_broadphase = (
                         self._broadphase_pair_cache.get(broadphase_key)
@@ -2399,31 +2808,43 @@ class XArmBatchCertificationSession:
                         else None
                     )
                     if pair_broadphase is None:
-                        min1x, min1y, min1z, max1x, max1y, max1z = geom_aabb_cached(
-                            kin_key, pair.geom1, t1_key
-                        )
-                        min2x, min2y, min2z, max2x, max2y, max2z = geom_aabb_cached(
-                            kin_key, pair.geom2, t2_key
-                        )
+                        if independent_arms:
+                            aabb_key1 = (pair.geom1, t1_key)
+                            box1 = geom_aabb_cache.get(aabb_key1)
+                            aabb_key2 = (pair.geom2, t2_key)
+                            box2 = geom_aabb_cache.get(aabb_key2)
+                        else:
+                            box1 = None
+                            box2 = None
+                        if box1 is None:
+                            box1 = geom_aabb_cached(kin_key, pair.geom1, t1_key)
+                        if box2 is None:
+                            box2 = geom_aabb_cached(kin_key, pair.geom2, t2_key)
+                        min1x, min1y, min1z, max1x, max1y, max1z = box1
+                        min2x, min2y, min2z, max2x, max2y, max2z = box2
                         sx = max(min1x - max2x, min2x - max1x, 0.0)
                         sy = max(min1y - max2y, min2y - max1y, 0.0)
                         sz = max(min1z - max2z, min2z - max1z, 0.0)
 
-                        aabb_d2 = sx * sx + sy * sy + sz * sz
-                        aabb_dist = sqrt(aabb_d2)
                         if clearance_margin_override_m is not None:
-                            aabb_dist = _signed_aabb_distance_lower_bound(
-                                (min1x, min1y, min1z),
-                                (max1x, max1y, max1z),
-                                (min2x, min2y, min2z),
-                                (max2x, max2y, max2z),
+                            aabb_dist = _signed_aabb_distance_lower_bound_values(
+                                min1x,
+                                min1y,
+                                min1z,
+                                max1x,
+                                max1y,
+                                max1z,
+                                min2x,
+                                min2y,
+                                min2z,
+                                max2x,
+                                max2y,
+                                max2z,
                             )
-                        if use_full_envelope:
-                            pair_env = pair_envelope_scalar_tuple[pair_index]
-                        elif use_settled_bound:
-                            pair_env = pair_settled_bounds_tuple[pair_index]
                         else:
-                            pair_env = 0.0
+                            aabb_d2 = sx * sx + sy * sy + sz * sz
+                            aabb_dist = sqrt(aabb_d2)
+                        pair_env = pair_broadphase_envelopes[pair_index]
                         if independent_arms:
                             self._broadphase_pair_cache[broadphase_key] = (
                                 aabb_dist,
@@ -2431,9 +2852,7 @@ class XArmBatchCertificationSession:
                             )
                     else:
                         aabb_dist, pair_env = pair_broadphase
-                    pair_disp = 0.0
-                    for arm_radius, arm_disp_list in moving_arm_radii:
-                        pair_disp += arm_radius * arm_disp_list[pair_index]
+                    pair_disp = pair_displacement_row[pair_index]
 
                     thresh = margin + pair_disp + pair_env
                     # Compare the already computed distance directly. Squaring both
@@ -2454,7 +2873,7 @@ class XArmBatchCertificationSession:
                             )
                         if (
                             record_stationary
-                            and stationary_mask[pair_index]
+                            and stationary_mask_tuple[pair_index]
                             and certified < local_stationary_worst
                         ):
                             local_stationary_worst = certified
@@ -2485,46 +2904,40 @@ class XArmBatchCertificationSession:
                 mxx = maximum[:, 0]
                 mxy = maximum[:, 1]
                 mxz = maximum[:, 2]
-                dx_arr = np.maximum(
-                    mnx[active_g1] - mxx[active_g2], mnx[active_g2] - mxx[active_g1]
-                )
-                np.maximum(dx_arr, 0.0, out=dx_arr)
-                dy_arr = np.maximum(
-                    mny[active_g1] - mxy[active_g2], mny[active_g2] - mxy[active_g1]
-                )
-                np.maximum(dy_arr, 0.0, out=dy_arr)
-                dz_arr = np.maximum(
-                    mnz[active_g1] - mxz[active_g2], mnz[active_g2] - mxz[active_g1]
-                )
-                np.maximum(dz_arr, 0.0, out=dz_arr)
-                dx_arr *= dx_arr
-                dy_arr *= dy_arr
-                dz_arr *= dz_arr
-                dx_arr += dy_arr
-                dx_arr += dz_arr
-                pair_aabb_d2 = dx_arr
-                pair_aabb_distance = np.sqrt(pair_aabb_d2)
                 if clearance_margin_override_m is not None:
                     pair_aabb_distance = _signed_aabb_distance_lower_bounds(
                         minimum, maximum, active_g1, active_g2
                     )
+                else:
+                    dx_arr = np.maximum(
+                        mnx[active_g1] - mxx[active_g2],
+                        mnx[active_g2] - mxx[active_g1],
+                    )
+                    np.maximum(dx_arr, 0.0, out=dx_arr)
+                    dy_arr = np.maximum(
+                        mny[active_g1] - mxy[active_g2],
+                        mny[active_g2] - mxy[active_g1],
+                    )
+                    np.maximum(dy_arr, 0.0, out=dy_arr)
+                    dz_arr = np.maximum(
+                        mnz[active_g1] - mxz[active_g2],
+                        mnz[active_g2] - mxz[active_g1],
+                    )
+                    np.maximum(dz_arr, 0.0, out=dz_arr)
+                    dx_arr *= dx_arr
+                    dy_arr *= dy_arr
+                    dz_arr *= dz_arr
+                    dx_arr += dy_arr
+                    dx_arr += dz_arr
+                    pair_aabb_d2 = dx_arr
+                    pair_aabb_distance = np.sqrt(pair_aabb_d2)
 
-                pair_displacements: np.ndarray | None = None
-                for arm_id in moving:
-                    arm_radius = radius.get(arm_id, 0.0)
-                    if arm_radius > 0.0:
-                        term = (
-                            arm_radius * arm_pair_displacements[arm_id]
-                            if is_all_pairs
-                            else arm_radius
-                            * arm_pair_displacements[arm_id][active_indices]
-                        )
-                        if pair_displacements is None:
-                            pair_displacements = term
-                        else:
-                            pair_displacements += term
-                if pair_displacements is None:
-                    pair_displacements = np.zeros(active_count, dtype=float)
+                full_pair_displacements = pair_displacements_array_for(radius_values)
+                pair_displacements = (
+                    full_pair_displacements
+                    if is_all_pairs
+                    else full_pair_displacements[active_indices]
+                )
 
                 if use_full_envelope:
                     pair_envelopes = (
@@ -2659,8 +3072,15 @@ class XArmBatchCertificationSession:
 
             for pair_index, pair_displacement, fallback_env in failed_entries:
                 pair = pairs[pair_index]
-                t1 = parameters.get(pair.arm1, 0.0)
-                t2 = None if pair.arm2 is None else parameters.get(pair.arm2, 0.0)
+                t1_pos = pair_t1_positions[pair_index]
+                t1 = kin_key[t1_pos] if t1_pos >= 0 else 0.0
+                t2_pos = pair_t2_positions[pair_index]
+                if t2_pos == -2:
+                    t2 = None
+                elif t2_pos >= 0:
+                    t2 = kin_key[t2_pos]
+                else:
+                    t2 = 0.0
                 cache_key = (pair_index, t1, t2)
                 cached = exact_pair_cache.get(cache_key)
                 if cached is not None:
@@ -2678,7 +3098,7 @@ class XArmBatchCertificationSession:
                                 model, scratch, pair.geom1, pair.geom2, 0.5, fromto
                             )
                         )
-                    except Exception as error:  # MuJoCo raises for unsupported pairs.
+                    except Exception as error:  # noqa: BLE001 - MuJoCo raises for unsupported pairs.
                         unsupported = f"{type(error).__name__}: {error}"
                         return "unsupported", empty_indices, None, safe_worst, None
                     if use_full_envelope:
@@ -2690,29 +3110,31 @@ class XArmBatchCertificationSession:
                             norm = sqrt(dx * dx + dy * dy + dz * dz)
                             if norm > 1e-12:
                                 inv = 1.0 / norm
-                                t1_key = t1 if pair.arm1 in moving_set else None
-                                t2_key = (
-                                    t2
-                                    if pair.arm2 is not None and pair.arm2 in moving_set
-                                    else None
-                                )
-                                envelope = env_width_unit(
-                                    kin_key,
-                                    pair.geom1,
-                                    pair_env1[pair_index],
-                                    t1_key,
-                                    dx * inv,
-                                    dy * inv,
-                                    dz * inv,
-                                ) + env_width_unit(
-                                    kin_key,
-                                    pair.geom2,
-                                    pair_env2[pair_index],
-                                    t2_key,
-                                    dx * inv,
-                                    dy * inv,
-                                    dz * inv,
-                                )
+                                t1_key = t1 if t1_pos >= 0 else None
+                                t2_key = t2 if t2_pos >= 0 else None
+                                envelope1 = pair_env1[pair_index]
+                                envelope2 = pair_env2[pair_index]
+                                envelope = 0.0
+                                if envelope1 is not None:
+                                    envelope = width_for_envelope(
+                                        kin_key,
+                                        pair.geom1,
+                                        envelope1,
+                                        t1_key,
+                                        dx * inv,
+                                        dy * inv,
+                                        dz * inv,
+                                    )
+                                if envelope2 is not None:
+                                    envelope += width_for_envelope(
+                                        kin_key,
+                                        pair.geom2,
+                                        envelope2,
+                                        t2_key,
+                                        dx * inv,
+                                        dy * inv,
+                                        dz * inv,
+                                    )
                             else:
                                 envelope = pair_envelope_scalar_tuple[pair_index]
                         else:
@@ -2726,7 +3148,7 @@ class XArmBatchCertificationSession:
                 if (
                     not exact_center_violation
                     and pair_displacement == 0.0
-                    and all(float(value) == 0.0 for value in radius.values())
+                    and radius_is_zero
                     and certified <= margin
                 ):
                     # At zero radius the violation and uncertainty predicates are
@@ -2773,7 +3195,7 @@ class XArmBatchCertificationSession:
                         )
                     if (
                         record_stationary
-                        and stationary_mask[pair_index]
+                        and stationary_mask_tuple[pair_index]
                         and certified < local_stationary_worst
                     ):
                         local_stationary_worst = certified
@@ -2867,12 +3289,42 @@ class XArmBatchCertificationSession:
             """Return a cached deterministic cell scan when the exact same cell recurs."""
             nonlocal violation, unsupported
             nonlocal stationary_worst, stationary_pair, stationary_certified
+            if moving_count == 2:
+                parameter_values = (
+                    float(parameters.get(moving[0], 0.0)),
+                    float(parameters.get(moving[1], 0.0)),
+                )
+                radius_values = (
+                    float(radius.get(moving[0], 0.0)),
+                    float(radius.get(moving[1], 0.0)),
+                )
+            elif moving_count == 1:
+                parameter_values = (float(parameters.get(moving[0], 0.0)),)
+                radius_values = (float(radius.get(moving[0], 0.0)),)
+            elif moving_count == 0:
+                parameter_values = ()
+                radius_values = ()
+            else:
+                parameter_values = tuple(
+                    float(parameters.get(arm_id, 0.0)) for arm_id in moving
+                )
+                radius_values = tuple(
+                    float(radius.get(arm_id, 0.0)) for arm_id in moving
+                )
+            if active_indices is all_pair_indices:
+                active_key = all_pair_key
+            elif active_indices is moving_pair_indices:
+                active_key = moving_pair_key
+            elif len(active_indices) == 1:
+                active_key = (int(active_indices[0]),)
+            else:
+                active_key = tuple(active_indices.tolist())
             key = (
                 margin,
                 clearance_margin_override_m is not None,
-                tuple(float(parameters.get(arm_id, 0.0)) for arm_id in moving),
-                tuple(float(radius.get(arm_id, 0.0)) for arm_id in moving),
-                tuple(int(v) for v in active_indices.tolist()),
+                parameter_values,
+                radius_values,
+                active_key,
                 record_stationary,
                 complete_static_scan,
             )
@@ -2912,6 +3364,8 @@ class XArmBatchCertificationSession:
                 active_indices,
                 record_stationary=record_stationary,
                 complete_static_scan=complete_static_scan,
+                parameter_values=parameter_values,
+                radius_values=radius_values,
             )
             self.total_distance_queries += (
                 state.distance_queries - before_distance_queries
@@ -3084,26 +3538,52 @@ class XArmBatchCertificationSession:
                 ]
             ] = []
             for intervals, cell_active, inherited_worst, inherited_pair in level_cells:
-                overlaps_prefix = all(lower < prefix_fraction for lower, _ in intervals)
+                if moving_count == 2:
+                    overlaps_prefix = (
+                        intervals[0][0] < prefix_fraction
+                        and intervals[1][0] < prefix_fraction
+                    )
+                else:
+                    overlaps_prefix = all(
+                        lower < prefix_fraction for lower, _ in intervals
+                    )
                 if moving and not overlaps_prefix:
                     continue
                 if moving:
-                    intervals = tuple(
-                        (lower, min(upper, prefix_fraction))
-                        for lower, upper in intervals
-                    )
+                    if moving_count == 2:
+                        (lower0, upper0), (lower1, upper1) = intervals
+                        intervals = (
+                            (lower0, min(upper0, prefix_fraction)),
+                            (lower1, min(upper1, prefix_fraction)),
+                        )
+                    else:
+                        intervals = tuple(
+                            (lower, min(upper, prefix_fraction))
+                            for lower, upper in intervals
+                        )
                 if state.configuration_checks >= safety_config.max_configuration_checks:
                     budget_reason = "configuration_check_budget_exhausted"
                     sweep_status = "budget"
                     break
                 deepest_level = max(deepest_level, depth)
-                center = {}
-                radius = {}
-                for arm_id, (lower, upper) in zip(moving, intervals, strict=True):
-                    center[arm_id] = 0.5 * (lower + upper)
-                    radius[arm_id] = 0.5 * (upper - lower)
-                for arm_id in mirror.arms:
-                    radius.setdefault(arm_id, 0.0)
+                if moving_count == 2:
+                    (lower0, upper0), (lower1, upper1) = intervals
+                    center = {
+                        moving[0]: 0.5 * (lower0 + upper0),
+                        moving[1]: 0.5 * (lower1 + upper1),
+                    }
+                    radius = {
+                        moving[0]: 0.5 * (upper0 - lower0),
+                        moving[1]: 0.5 * (upper1 - lower1),
+                    }
+                else:
+                    center = {}
+                    radius = {}
+                    for arm_id, (lower, upper) in zip(moving, intervals, strict=True):
+                        center[arm_id] = 0.5 * (lower + upper)
+                        radius[arm_id] = 0.5 * (upper - lower)
+                    for arm_id in mirror.arms:
+                        radius.setdefault(arm_id, 0.0)
 
                 record_stationary = False
                 if cell_active is None:
@@ -3187,19 +3667,43 @@ class XArmBatchCertificationSession:
                     sweep_status = "unresolved"
                     break
 
-                choices = []
-                for lower, upper in intervals:
-                    middle = 0.5 * (lower + upper)
-                    choices.append(((lower, middle), (middle, upper)))
-                for children in product(*choices):
-                    child = tuple(tuple(part) for part in children)
-                    if moving and not all(
-                        lower < prefix_fraction for lower, _ in child
-                    ):
-                        continue
-                    next_level_cells.append(
-                        (child, uncertain_indices, next_worst, next_pair)
+                if moving_count == 2:
+                    (lower0, upper0), (lower1, upper1) = intervals
+                    middle0 = 0.5 * (lower0 + upper0)
+                    middle1 = 0.5 * (lower1 + upper1)
+                    first0 = (lower0, middle0)
+                    second0 = (middle0, upper0)
+                    first1 = (lower1, middle1)
+                    second1 = (middle1, upper1)
+                    child_intervals = (
+                        (first0, first1),
+                        (first0, second1),
+                        (second0, first1),
+                        (second0, second1),
                     )
+                    for child in child_intervals:
+                        if not (
+                            child[0][0] < prefix_fraction
+                            and child[1][0] < prefix_fraction
+                        ):
+                            continue
+                        next_level_cells.append(
+                            (child, uncertain_indices, next_worst, next_pair)
+                        )
+                else:
+                    choices = []
+                    for lower, upper in intervals:
+                        middle = 0.5 * (lower + upper)
+                        choices.append(((lower, middle), (middle, upper)))
+                    for children in product(*choices):
+                        child = tuple(tuple(part) for part in children)
+                        if moving and not all(
+                            lower < prefix_fraction for lower, _ in child
+                        ):
+                            continue
+                        next_level_cells.append(
+                            (child, uncertain_indices, next_worst, next_pair)
+                        )
             level_cells = next_level_cells
             depth += 1
 
