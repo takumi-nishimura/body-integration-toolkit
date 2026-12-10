@@ -365,15 +365,30 @@ def solve_xarm_tcp_ik(
     scratch.qpos[:] = source.qpos
     lower, upper = arm.limits.T
     scratch.qpos[arm.qpos] = np.clip(scratch.qpos[arm.qpos], lower, upper)
-    desired = Rotation.from_quat(target.quaternion_xyzw).as_matrix()
+    target_xyzw = np.asarray(target.quaternion_xyzw, dtype=float)
+    target_norm = float(np.linalg.norm(target_xyzw))
+    if target_norm == 0.0:
+        raise ValueError("target quaternion must be nonzero")
+    target_wxyz = np.empty(4, dtype=float)
+    target_wxyz[0] = target_xyzw[3]
+    target_wxyz[1:] = target_xyzw[:3]
+    target_wxyz /= target_norm
+    desired_flat = np.empty(9, dtype=float)
+    mj.mju_quat2Mat(desired_flat, target_wxyz)
+    desired = desired_flat.reshape(3, 3)
     jacp = np.empty((3, model.nv))
     jacr = np.empty_like(jacp)
     damping = 0.02**2 * np.eye(6)
+    error = np.empty((3, 3), dtype=float)
+    error_quat = np.empty(4, dtype=float)
+    dr = np.empty(3, dtype=float)
     for _ in range(80):
         mj.mj_kinematics(model, scratch)
         actual = scratch.site_xmat[arm.tcp].reshape(3, 3)
         dp = target.position - scratch.site_xpos[arm.tcp]
-        dr = Rotation.from_matrix(desired @ actual.T).as_rotvec()
+        np.matmul(desired, actual.T, out=error)
+        mj.mju_mat2Quat(error_quat, error.ravel())
+        mj.mju_quat2Vel(dr, error_quat, 1.0)
         if (
             np.linalg.norm(dp) <= XARM_POSITION_TOL_M
             and np.linalg.norm(dr) <= XARM_ANGLE_TOL_RAD
