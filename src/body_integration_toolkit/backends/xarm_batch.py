@@ -10,7 +10,7 @@ from math import isfinite
 from typing import Any
 
 import numpy as np
-from scipy.spatial.transform import Rotation, Slerp
+from scipy.spatial.transform import Rotation
 
 from ..contracts import ArmCommand, ArmCommandResult, Pose
 from .batch import rejected_arm_result
@@ -72,11 +72,29 @@ def _scaled_pose(origin: Pose, target: Pose, fraction: float) -> Pose:
     position = (sx, sy, sz)
     q0 = np.asarray(origin.quaternion_xyzw, dtype=float)
     q1 = np.asarray(target.quaternion_xyzw, dtype=float)
-    if float(np.dot(q0, q1)) < 0.0:
+    norm0 = float(np.linalg.norm(q0))
+    norm1 = float(np.linalg.norm(q1))
+    if norm0 == 0.0 or norm1 == 0.0:
+        raise ValueError("orientation quaternion must be nonzero")
+    q0 = q0 / norm0
+    q1 = q1 / norm1
+    dot = float(np.dot(q0, q1))
+    if dot < 0.0:
         q1 = -q1
-    rotations = Rotation.from_quat(np.stack([q0, q1]))
-    slerp = Slerp([0.0, 1.0], rotations)
-    qx, qy, qz, qw = (float(v) for v in slerp([fraction]).as_quat()[0])
+        dot = -dot
+    if np.array_equal(q0, q1):
+        interpolated = q0
+    elif dot > 0.9995:
+        interpolated = q0 + fraction * (q1 - q0)
+    else:
+        theta = float(np.arccos(np.clip(dot, -1.0, 1.0)))
+        sin_theta = float(np.sin(theta))
+        interpolated = (
+            np.sin((1.0 - fraction) * theta) / sin_theta * q0
+            + np.sin(fraction * theta) / sin_theta * q1
+        )
+    interpolated = interpolated / np.linalg.norm(interpolated)
+    qx, qy, qz, qw = (float(v) for v in interpolated)
     return Pose(position, (qx, qy, qz, qw))
 
 
