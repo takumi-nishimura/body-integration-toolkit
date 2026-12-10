@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 from pathlib import Path
 from typing import Any
 
@@ -677,14 +678,266 @@ def test_bounded_gripper_requires_physics_history_and_full_replacement_before_op
         assert submit(False, commands) == "full_travel_envelope"
 
 
-def _bounded_model_for(sim, hint=False, offset_m=0.0):
+def _bounded_batch_for(sim, hint=False, offset_m=0.0):
     if hint is not None:
         sim.set_batch_hand_motion_hint(hint)
     batch = sim.send_batch(_current_tcp_commands(sim, offset_m))
     assert batch.write_authorized, batch.reason
+    return batch
+
+
+def _bounded_model_for(sim, hint=False, offset_m=0.0):
+    batch = _bounded_batch_for(sim, hint, offset_m)
     return batch.evidence["batch_inspection"]["batch"]["collision_model"][
         "gripper_motion_model"
     ]
+
+
+def _bounded_fallback_evidence_for(sim, hint=False, offset_m=0.0):
+    batch = _bounded_batch_for(sim, hint, offset_m)
+    return batch, batch.evidence["batch_inspection"]["bounded_fallback"]
+
+
+def test_bounded_fallback_evidence_explains_entry_gate_branches():
+    pytest.importorskip("mujoco")
+    from dataclasses import replace
+
+    from body_integration_toolkit.bodies.hand import trigger_input
+    from tests.xarm_fixtures import (
+        XARM7_ASSETS,
+        XARM7_GRIPPER,
+        dual_xarm7_arms,
+        dual_xarm7_safety,
+        prepared_mujoco_backend,
+    )
+
+    full, bounded = "full_travel_envelope", "bounded_at_snapshot"
+    safety = replace(
+        dual_xarm7_safety(),
+        gripper_motion_model=bounded,
+        settle_time_ns=3_000_000_000,
+    )
+    with prepared_mujoco_backend(
+        dual_xarm7_arms(gripper=XARM7_GRIPPER), XARM7_ASSETS, batch_safety_config=safety
+    ) as sim:
+        sim.advance(65_000_000_000)
+
+        batch, evidence = _bounded_fallback_evidence_for(sim)
+        assert batch.write_authorized
+        assert evidence["selected_gripper_motion_model"] == bounded
+        assert evidence["hand_motion_hint"] is False
+        assert evidence["deferred_hands"] == []
+        assert evidence["time_since_last_hand_change_ns"] >= safety.settle_time_ns
+        assert evidence["settle_time_ns"] == safety.settle_time_ns
+        assert evidence["ncon"] == 0
+        assert evidence["finger_speed_gate"]["within_limit"] is True
+        assert evidence["finger_speed_gate"]["max_ratio"] <= 1.0
+        assert evidence["entry_gate"] == {
+            "selected_full_travel_envelope": False,
+            "failed_conditions": [],
+        }
+        assert evidence["unscaled_window_candidate"] == {
+            "attempted": True,
+            "failed": False,
+        }
+        json.dumps(evidence, allow_nan=False)
+
+        speed_dof = sim._hands["left_arm"].dofs[0]
+        sim.data.qvel[speed_dof] = 1.0
+        batch, evidence = _bounded_fallback_evidence_for(sim)
+        assert batch.write_authorized
+        assert evidence["selected_gripper_motion_model"] == full
+        assert evidence["entry_gate"]["failed_conditions"] == [
+            "finger_speed_within_limit"
+        ]
+        finger = evidence["finger_speed_gate"]
+        assert finger["within_limit"] is False
+        assert finger["max_ratio"] > 1.0
+        assert finger["measured_at_max_ratio_m_s"] > finger["limit_at_max_ratio_m_s"]
+        assert evidence["unscaled_window_candidate"] == {
+            "attempted": False,
+            "failed": False,
+        }
+        assert evidence["post_certification_rollout"] == {
+            "attempted": False,
+            "failed": False,
+        }
+        sim.data.qvel[speed_dof] = 0.0
+
+        batch, evidence = _bounded_fallback_evidence_for(sim, hint=None)
+        assert batch.write_authorized
+        assert evidence["selected_gripper_motion_model"] == full
+        assert evidence["hand_motion_hint"] is None
+        assert evidence["entry_gate"]["failed_conditions"] == ["hand_motion_hint_false"]
+
+        command = trigger_input(0.5)
+        assert sim.send_hand("right_arm", command).accepted_command == command
+        sim.advance(2_998_000_000)
+        batch, evidence = _bounded_fallback_evidence_for(sim)
+        assert batch.write_authorized
+        assert evidence["selected_gripper_motion_model"] == full
+        assert evidence["time_since_last_hand_change_ns"] == 2_998_000_000
+        assert evidence["entry_gate"]["failed_conditions"] == ["hand_settled"]
+
+        sim.advance(2_000_000)
+        sim.data.ncon = 1
+        batch, evidence = _bounded_fallback_evidence_for(sim)
+        assert batch.write_authorized
+        assert evidence["selected_gripper_motion_model"] == full
+        assert evidence["ncon"] == 1
+        assert evidence["entry_gate"]["failed_conditions"] == ["no_contacts"]
+
+
+def test_bounded_fallback_evidence_records_deferred_hand_gate():
+    pytest.importorskip("mujoco")
+    from dataclasses import replace
+
+    from body_integration_toolkit.bodies.hand import trigger_input
+    from tests.xarm_fixtures import (
+        XARM7_ASSETS,
+        XARM7_GRIPPER,
+        dual_xarm7_arms,
+        dual_xarm7_safety,
+        prepared_mujoco_backend,
+    )
+
+    safety = replace(
+        dual_xarm7_safety(),
+        gripper_motion_model="bounded_at_snapshot",
+        bounded_window_ns=5_000_000_000,
+    )
+    with prepared_mujoco_backend(
+        dual_xarm7_arms(gripper=XARM7_GRIPPER), XARM7_ASSETS, batch_safety_config=safety
+    ) as sim:
+        sim.advance(65_000_000_000)
+        assert _bounded_model_for(sim, offset_m=0.01) == "bounded_at_snapshot"
+        response = sim.send_hand("left_arm", trigger_input(0.25))
+        assert response.reason == "bounded_arm_command_deferred"
+
+        batch, evidence = _bounded_fallback_evidence_for(sim)
+
+        assert batch.write_authorized
+        assert evidence["selected_gripper_motion_model"] == "full_travel_envelope"
+        assert evidence["deferred_hands"] == ["left_arm"]
+        assert evidence["entry_gate"]["failed_conditions"] == ["no_deferred_hands"]
+        json.dumps(evidence, allow_nan=False)
+
+
+def test_close_range_slow_rollout_records_unscaled_fallback_evidence():
+    pytest.importorskip("mujoco")
+    from dataclasses import replace
+
+    from tests.xarm_fixtures import (
+        XARM7_ASSETS,
+        XARM7_GRIPPER,
+        dual_xarm7_arms,
+        dual_xarm7_safety,
+        prepared_mujoco_backend,
+    )
+
+    safety = replace(dual_xarm7_safety(), gripper_motion_model="bounded_at_snapshot")
+    with prepared_mujoco_backend(
+        dual_xarm7_arms(gripper=XARM7_GRIPPER), XARM7_ASSETS, batch_safety_config=safety
+    ) as sim:
+        sim.advance(65_000_000_000)
+        batch, evidence = _bounded_fallback_evidence_for(sim, offset_m=0.01)
+
+        assert batch.write_authorized
+        assert [result.outcome for result in batch.results] == [
+            "accepted",
+            "accepted",
+        ]
+        assert evidence["selected_gripper_motion_model"] == "full_travel_envelope"
+        assert evidence["entry_gate"] == {
+            "selected_full_travel_envelope": False,
+            "failed_conditions": [],
+        }
+        assert evidence["unscaled_window_candidate"] == {
+            "attempted": True,
+            "failed": True,
+            "stage": "arrival_rollout",
+            "reason": "no_stable_arrival_within_window",
+        }
+        assert evidence["post_certification_rollout"] == {
+            "attempted": False,
+            "failed": False,
+        }
+        json.dumps(evidence, allow_nan=False)
+
+
+def test_post_certification_rollout_failure_records_fallback_evidence():
+    pytest.importorskip("mujoco")
+    from dataclasses import replace
+
+    from body_integration_toolkit.backends.sim.mujoco import MujocoBackend
+    from tests.xarm_fixtures import (
+        XARM7_ASSETS,
+        XARM7_GRIPPER,
+        dual_xarm7_arms,
+        dual_xarm7_safety,
+    )
+
+    class ShiftingInspector:
+        def __init__(self):
+            self.models = []
+
+        def __call__(self, mirror, targets, safety_config):
+            self.models.append(safety_config.gripper_motion_model)
+            arms = {}
+            for arm_id in targets:
+                joints = list(
+                    float(value) for value in mirror.data.qpos[mirror.arms[arm_id].qpos]
+                )
+                joints[0] += 0.5
+                arms[arm_id] = {
+                    "joint_positions": tuple(joints),
+                    "reason": "",
+                    "evidence": {"post_certification_shift": True},
+                }
+            return {
+                "status": "clear",
+                "reason": "",
+                "evidence": {"post_certification_shift": True},
+                "arms": arms,
+            }
+
+    safety = replace(dual_xarm7_safety(), gripper_motion_model="bounded_at_snapshot")
+    inspector = ShiftingInspector()
+    sim = MujocoBackend(
+        dual_xarm7_arms(gripper=XARM7_GRIPPER),
+        XARM7_ASSETS,
+        batch_inspector=inspector,
+        batch_safety_config=safety,
+    )
+    sim.connect()
+    sim.prepare()
+    sim.enable()
+    try:
+        sim.advance(65_000_000_000)
+        sim.set_batch_hand_motion_hint(False)
+        batch = sim.send_batch(_current_tcp_commands(sim, 0.0))
+
+        assert batch.write_authorized
+        assert [result.outcome for result in batch.results] == [
+            "accepted",
+            "accepted",
+        ]
+        assert inspector.models == ["bounded_at_snapshot", "full_travel_envelope"]
+        evidence = batch.evidence["batch_inspection"]["bounded_fallback"]
+        assert evidence["selected_gripper_motion_model"] == "full_travel_envelope"
+        assert evidence["unscaled_window_candidate"] == {
+            "attempted": True,
+            "failed": False,
+        }
+        assert evidence["post_certification_rollout"] == {
+            "attempted": True,
+            "failed": True,
+            "stage": "arrival_rollout",
+            "reason": "target_speed_lower_bound_exceeds_window",
+        }
+        json.dumps(evidence, allow_nan=False)
+    finally:
+        sim.close()
 
 
 def test_bounded_entry_uses_last_changed_target_and_surface_speed_budget():

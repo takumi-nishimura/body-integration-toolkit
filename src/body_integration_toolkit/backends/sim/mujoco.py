@@ -71,6 +71,29 @@ _COMMAND_SPACE = "joint_position_rad"
 # it disabled bounded certification entirely without improving coverage.
 _BOUNDED_ARRIVAL_POSITION_RAD = 5e-3
 _BOUNDED_ARRIVAL_VELOCITY_RAD_S = 2e-2
+_BOUNDED_ENTRY_GATE_CHECKS = (
+    "hand_motion_hint_false",
+    "no_deferred_hands",
+    "hand_settled",
+    "no_contacts",
+    "finger_geometry_available",
+    "finger_speed_within_limit",
+)
+
+
+@dataclass(frozen=True)
+class _ArrivalPrediction:
+    arrival_ns: int | None
+    failure_stage: str = ""
+    failure_reason: str = ""
+
+
+@dataclass(frozen=True)
+class _BoundedRolloutDiagnostic:
+    valid: bool
+    stage: str = ""
+    reason: str = ""
+    target_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -163,8 +186,9 @@ class MujocoBackend:
         self._bounded_mode = (
             gripper_motion_model(batch_safety_config) == "bounded_at_snapshot"
         )
-        self._last_hand_change_ns = dict.fromkeys(
-            self._hands, round(self.data.time * 1e9)
+        self._last_hand_change_ns: dict[str, int] = cast(
+            dict[str, int],
+            dict.fromkeys(self._hands, round(self.data.time * 1e9)),
         )
         self._deferred_hands: set[str] = set()
         # None represents an ambiguous write and can only be replaced by a known write.
@@ -398,32 +422,83 @@ class MujocoBackend:
             else 0.0
         )
 
-    def _arm_batch_safety_config(self, hand_motion_hint: bool | None):
+    def _bounded_entry_gate(
+        self, hand_motion_hint: bool | None
+    ) -> tuple[bool, dict[str, Any]]:
+        """Measure the bounded-mode entry gate without changing its decision."""
+        now_ns = round(self.data.time * 1e9)
+        last_change_ns = (
+            max(self._last_hand_change_ns.values())
+            if self._last_hand_change_ns
+            else None
+        )
+        time_since_change_ns = (
+            now_ns - last_change_ns if last_change_ns is not None else None
+        )
+        geometry_available = bool(self._finger_levers.size)
+        measured_at_max_ratio_m_s = None
+        limit_at_max_ratio_m_s = None
+        max_ratio = None
+        speed_within_limit = False
+        if geometry_available:
+            measured = self._finger_levers @ np.abs(self.data.qvel[self._finger_dofs])
+            speed_within_limit = bool(np.all(measured <= self._finger_speed_limits))
+            if np.all(np.isfinite(measured)):
+                ratios = measured / self._finger_speed_limits
+                worst = int(np.argmax(ratios))
+                measured_at_max_ratio_m_s = float(measured[worst])
+                limit_at_max_ratio_m_s = float(self._finger_speed_limits[worst])
+                max_ratio = float(ratios[worst])
+        checks = {
+            "hand_motion_hint_false": hand_motion_hint is False,
+            "no_deferred_hands": not self._deferred_hands,
+            "hand_settled": time_since_change_ns is not None
+            and time_since_change_ns >= self._settle_time_ns,
+            "no_contacts": self.data.ncon == 0,
+            "finger_geometry_available": geometry_available,
+            "finger_speed_within_limit": speed_within_limit,
+        }
+        failed_conditions = [
+            name for name in _BOUNDED_ENTRY_GATE_CHECKS if not checks[name]
+        ]
+        eligible = not failed_conditions
+        evidence = {
+            "hand_motion_hint": hand_motion_hint,
+            "deferred_hands": sorted(self._deferred_hands),
+            "time_since_last_hand_change_ns": time_since_change_ns,
+            "settle_time_ns": self._settle_time_ns,
+            "ncon": int(self.data.ncon),
+            "finger_speed_gate": {
+                "measured_at_max_ratio_m_s": measured_at_max_ratio_m_s,
+                "limit_at_max_ratio_m_s": limit_at_max_ratio_m_s,
+                "max_ratio": max_ratio,
+                "within_limit": speed_within_limit,
+            },
+            "entry_gate": {
+                "selected_full_travel_envelope": not eligible,
+                "failed_conditions": failed_conditions,
+            },
+        }
+        return eligible, evidence
+
+    def _arm_batch_safety_selection(self, hand_motion_hint: bool | None):
         config = self._batch_safety_config
         if self._bounded_mode:
-            if (
-                hand_motion_hint is False
-                and not self._deferred_hands
-                and self._last_hand_change_ns
-                and round(self.data.time * 1e9)
-                - max(self._last_hand_change_ns.values())
-                >= self._settle_time_ns
-                and self.data.ncon == 0
-                and self._finger_levers.size
-                and np.all(
-                    self._finger_levers @ np.abs(self.data.qvel[self._finger_dofs])
-                    <= self._finger_speed_limits
-                )
-            ):
-                return config
-            return self._config_for_model("full_travel_envelope")
+            eligible, evidence = self._bounded_entry_gate(hand_motion_hint)
+            if eligible:
+                return config, evidence
+            return self._config_for_model("full_travel_envelope"), evidence
         if (
             hand_motion_hint is not False
             or gripper_motion_model(config) != "full_travel_envelope"
             or not self._hands_are_stationary()
         ):
-            return config
-        return self._config_for_model("fixed_at_snapshot")
+            return config, None
+        return self._config_for_model("fixed_at_snapshot"), None
+
+    def _arm_batch_safety_config(self, hand_motion_hint: bool | None):
+        config, _ = self._arm_batch_safety_selection(hand_motion_hint)
+        return config
 
     def _config_for_model(self, model: str):
         config = self._batch_safety_config
@@ -442,10 +517,10 @@ class MujocoBackend:
         mj.mj_copyData(self._ik, self.model, self.data)
         return self._predict_arm_arrival_ns(self._bounded_arm_writes, 250_000_000)
 
-    def _predict_arm_arrival_ns(
+    def _predict_arm_arrival(
         self, goals, horizon_ns: int, *, check_fingers: bool = False
-    ) -> int | None:
-        """Roll the candidate servo controls forward without advancing the live clock."""
+    ) -> _ArrivalPrediction:
+        """Roll candidate controls forward and classify any failure narrowly."""
         bindings = [self._arms[name] for name in goals]
         qpos = np.concatenate([arm.qpos for arm in bindings])
         dofs = np.concatenate([arm.dofs for arm in bindings])
@@ -453,21 +528,29 @@ class MujocoBackend:
         # UFACTORY specifies 180 deg/s. Distance / maximum speed is only a
         # lower bound; the simulated position servo can take much longer.
         if np.max(np.abs(target - self._ik.qpos[qpos])) > np.pi * horizon_ns * 1e-9:
-            return None
+            return _ArrivalPrediction(
+                None, "arrival_rollout", "target_speed_lower_bound_exceeds_window"
+            )
         arrival = None
         for elapsed in range(0, horizon_ns + 1, _STEP_NS):
-            if check_fingers and (
-                self._ik.ncon
-                or not np.all(
+            if check_fingers:
+                if self._ik.ncon:
+                    return _ArrivalPrediction(
+                        None, "arrival_rollout", "contact_during_rollout"
+                    )
+                if not np.all(
                     self._finger_levers
                     @ np.abs(
                         self._ik.qpos[self._finger_qpos]
                         - self.data.qpos[self._finger_qpos]
                     )
                     <= self._finger_budgets
-                )
-            ):
-                return None
+                ):
+                    return _ArrivalPrediction(
+                        None,
+                        "arrival_rollout",
+                        "finger_displacement_budget_exceeded",
+                    )
             if (
                 np.max(np.abs(self._ik.qpos[qpos] - target))
                 <= _BOUNDED_ARRIVAL_POSITION_RAD
@@ -475,7 +558,7 @@ class MujocoBackend:
                 <= _BOUNDED_ARRIVAL_VELOCITY_RAD_S
             ):
                 if not check_fingers:
-                    return elapsed
+                    return _ArrivalPrediction(elapsed)
                 if arrival is None:
                     arrival = elapsed
             else:
@@ -485,8 +568,22 @@ class MujocoBackend:
         if check_fingers and arrival is not None:
             mj.mj_forward(self.model, self._ik)
             if self._ik.ncon:
-                return None
-        return arrival
+                return _ArrivalPrediction(
+                    None, "arrival_rollout", "contact_at_certified_arrival"
+                )
+        if arrival is None:
+            return _ArrivalPrediction(
+                None, "arrival_rollout", "no_stable_arrival_within_window"
+            )
+        return _ArrivalPrediction(arrival)
+
+    def _predict_arm_arrival_ns(
+        self, goals, horizon_ns: int, *, check_fingers: bool = False
+    ) -> int | None:
+        """Roll the candidate servo controls forward without advancing the live clock."""
+        return self._predict_arm_arrival(
+            goals, horizon_ns, check_fingers=check_fingers
+        ).arrival_ns
 
     def _controls_for_joints(self, joints) -> dict[str, np.ndarray] | None:
         mj.mj_copyData(self._ik, self.model, self.data)
@@ -501,7 +598,24 @@ class MujocoBackend:
             controls[name] = ctrl
         return controls
 
-    def _window_candidate(self, items):
+    @staticmethod
+    def _rollout_evidence(
+        attempted: bool, diagnostic: _BoundedRolloutDiagnostic | None = None
+    ) -> dict[str, Any]:
+        evidence = {
+            "attempted": attempted,
+            "failed": bool(
+                attempted and diagnostic is not None and not diagnostic.valid
+            ),
+        }
+        if attempted and diagnostic is not None and not diagnostic.valid:
+            evidence["stage"] = diagnostic.stage
+            evidence["reason"] = diagnostic.reason
+            if diagnostic.target_id is not None:
+                evidence["target_id"] = diagnostic.target_id
+        return evidence
+
+    def _window_candidate_diagnostic(self, items):
         # Choose the inspection model before the collision inspector can reject
         # a long sweep. Only its eventual atomic verdict authorizes any write.
         goals = {}
@@ -510,24 +624,40 @@ class MujocoBackend:
             if not solve_xarm_tcp_ik(
                 self.model, self.data, self._ik, arm, command.target
             ):
-                return None
+                return None, _BoundedRolloutDiagnostic(
+                    False, "ik", "ik_no_convergence", command.target_id
+                )
             goals[command.target_id] = tuple(self._ik.qpos[arm.qpos])
-        if self._rollout_validated(goals):
-            return goals
-        return None
+        diagnostic = self._rollout_diagnostic(goals)
+        if diagnostic.valid:
+            return goals, diagnostic
+        return None, diagnostic
 
-    def _rollout_validated(self, goals) -> bool:
+    def _window_candidate(self, items):
+        candidate, _ = self._window_candidate_diagnostic(items)
+        return candidate
+
+    def _rollout_diagnostic(self, goals) -> _BoundedRolloutDiagnostic:
         """Check one joint-goal set's arrival and finger drift on a rollout."""
         controls = self._controls_for_joints(goals)
         if controls is None:
-            return False
+            return _BoundedRolloutDiagnostic(
+                False, "gravity_compensation", "gravity_compensation_limit"
+            )
         mj.mj_copyData(self._ik, self.model, self.data)
         for name, ctrl in controls.items():
             self._ik.ctrl[self._arms[name].actuators] = ctrl
-        duration = self._predict_arm_arrival_ns(
+        prediction = self._predict_arm_arrival(
             goals, self._bounded_window_ns, check_fingers=True
         )
-        return duration is not None
+        if prediction.arrival_ns is None:
+            return _BoundedRolloutDiagnostic(
+                False, prediction.failure_stage, prediction.failure_reason
+            )
+        return _BoundedRolloutDiagnostic(True)
+
+    def _rollout_validated(self, goals) -> bool:
+        return self._rollout_diagnostic(goals).valid
 
     def _hand_batch_rejection_reason(self) -> str:
         if not self._hands:
@@ -750,7 +880,16 @@ class MujocoBackend:
     def send_batch(self, commands) -> BatchSendResult:
         hand_motion_hint = self._batch_hand_motion_hint
         self._batch_hand_motion_hint = None
-        batch_safety_config = self._arm_batch_safety_config(hand_motion_hint)
+        batch_safety_config, bounded_evidence = self._arm_batch_safety_selection(
+            hand_motion_hint
+        )
+        if bounded_evidence is not None:
+            bounded_evidence["unscaled_window_candidate"] = self._rollout_evidence(
+                False
+            )
+            bounded_evidence["post_certification_rollout"] = self._rollout_evidence(
+                False
+            )
         items = validated_arm_commands(commands)
         preflight = []
         for command in items:
@@ -786,7 +925,11 @@ class MujocoBackend:
 
         candidate = None
         if gripper_motion_model(batch_safety_config) == "bounded_at_snapshot":
-            candidate = self._window_candidate(items)
+            candidate, candidate_diagnostic = self._window_candidate_diagnostic(items)
+            if bounded_evidence is not None:
+                bounded_evidence["unscaled_window_candidate"] = self._rollout_evidence(
+                    True, candidate_diagnostic
+                )
             if candidate is None:
                 batch_safety_config = self._config_for_model("full_travel_envelope")
         preparation = prepare_xarm_batch(
@@ -803,7 +946,12 @@ class MujocoBackend:
             # Motion scaling or a custom inspector can produce joints that differ
             # from the candidate. The certified write is still bounded-eligible if
             # the rollout validates the joints actually being written.
-            if not self._rollout_validated(preparation.joints):
+            post_certification = self._rollout_diagnostic(preparation.joints)
+            if bounded_evidence is not None:
+                bounded_evidence["post_certification_rollout"] = self._rollout_evidence(
+                    True, post_certification
+                )
+            if not post_certification.valid:
                 batch_safety_config = self._config_for_model("full_travel_envelope")
                 preparation = prepare_xarm_batch(
                     items,
@@ -811,6 +959,11 @@ class MujocoBackend:
                     self._batch_inspector,
                     batch_safety_config,
                 )
+        if bounded_evidence is not None:
+            bounded_evidence["selected_gripper_motion_model"] = gripper_motion_model(
+                batch_safety_config
+            )
+            preparation.evidence["bounded_fallback"] = bounded_evidence
         if not preparation.write_authorized:
             return BatchSendResult(
                 preparation.rejections,
