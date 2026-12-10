@@ -117,9 +117,11 @@ class XArmSafetyConfig:
     # Bulk travel after a hand step typically takes 1-2 s. Residual motion is
     # tested per geom against the shared operational displacement allowance.
     settle_time_ns: int = 2_000_000_000
-    # The 0.75 mm per-geom allowance divided by this 100 ms window gives a
-    # 7.5 mm/s surface-speed scale. A user speed cap can only tighten it.
-    bounded_window_ns: int = 100_000_000
+    # The 0.75 mm per-geom allowance divided by this 250 ms window gives a
+    # 3.0 mm/s surface-speed scale. A user speed cap can only tighten it. The
+    # window covers the measured effective servo settling tail; finger drift is
+    # checked against the same fixed budget for the entire window.
+    bounded_window_ns: int = 250_000_000
     max_finger_surface_speed_m_s: float | None = None
 
     def __post_init__(self) -> None:

@@ -835,7 +835,11 @@ def test_close_range_slow_rollout_records_unscaled_fallback_evidence():
         prepared_mujoco_backend,
     )
 
-    safety = replace(dual_xarm7_safety(), gripper_motion_model="bounded_at_snapshot")
+    safety = replace(
+        dual_xarm7_safety(),
+        gripper_motion_model="bounded_at_snapshot",
+        bounded_window_ns=100_000_000,
+    )
     with prepared_mujoco_backend(
         dual_xarm7_arms(gripper=XARM7_GRIPPER), XARM7_ASSETS, batch_safety_config=safety
     ) as sim:
@@ -901,7 +905,11 @@ def test_post_certification_rollout_failure_records_fallback_evidence():
                 "arms": arms,
             }
 
-    safety = replace(dual_xarm7_safety(), gripper_motion_model="bounded_at_snapshot")
+    safety = replace(
+        dual_xarm7_safety(),
+        gripper_motion_model="bounded_at_snapshot",
+        bounded_window_ns=100_000_000,
+    )
     inspector = ShiftingInspector()
     sim = MujocoBackend(
         dual_xarm7_arms(gripper=XARM7_GRIPPER),
@@ -1106,7 +1114,11 @@ def test_slow_sweep_falls_back_despite_small_joint_speed_lower_bound():
         prepared_mujoco_backend,
     )
 
-    safety = replace(dual_xarm7_safety(), gripper_motion_model="bounded_at_snapshot")
+    safety = replace(
+        dual_xarm7_safety(),
+        gripper_motion_model="bounded_at_snapshot",
+        bounded_window_ns=100_000_000,
+    )
     with prepared_mujoco_backend(
         dual_xarm7_arms(gripper=XARM7_GRIPPER), XARM7_ASSETS, batch_safety_config=safety
     ) as sim:

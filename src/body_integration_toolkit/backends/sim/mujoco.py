@@ -71,6 +71,7 @@ _COMMAND_SPACE = "joint_position_rad"
 # it disabled bounded certification entirely without improving coverage.
 _BOUNDED_ARRIVAL_POSITION_RAD = 5e-3
 _BOUNDED_ARRIVAL_VELOCITY_RAD_S = 2e-2
+_BOUNDED_ARRIVAL_HOLD_NS = 20_000_000
 _BOUNDED_ENTRY_GATE_CHECKS = (
     "hand_motion_hint_false",
     "no_deferred_hands",
@@ -509,13 +510,15 @@ class MujocoBackend:
         raise TypeError("Unsupported xArm batch safety configuration")
 
     def _bounded_arm_remaining_ns(self) -> int | None:
-        """Predict arrival under the live servo controls; None means beyond 250 ms or unknown."""
+        """Predict arrival under the live servo controls; None means beyond the deferral horizon or unknown."""
         if not self._bounded_arm_writes:
             return 0
         if any(goal is None for goal in self._bounded_arm_writes.values()):
             return None
         mj.mj_copyData(self._ik, self.model, self.data)
-        return self._predict_arm_arrival_ns(self._bounded_arm_writes, 250_000_000)
+        return self._predict_arm_arrival_ns(
+            self._bounded_arm_writes, max(250_000_000, self._bounded_window_ns)
+        )
 
     def _predict_arm_arrival(
         self, goals, horizon_ns: int, *, check_fingers: bool = False
@@ -565,6 +568,14 @@ class MujocoBackend:
                 arrival = None
             if elapsed + _STEP_NS <= horizon_ns:
                 mj.mj_step(self.model, self._ik)
+        if (
+            check_fingers
+            and arrival is not None
+            and horizon_ns - arrival < _BOUNDED_ARRIVAL_HOLD_NS
+        ):
+            return _ArrivalPrediction(
+                None, "arrival_rollout", "insufficient_stable_hold_within_window"
+            )
         if check_fingers and arrival is not None:
             mj.mj_forward(self.model, self._ik)
             if self._ik.ncon:
