@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING, Any, cast
 
 import mujoco
 import numpy as np
-from scipy.spatial.transform import Rotation
 
 from ...bodies.assets import BodyAssets, resolve_body_assets
 from ...bodies.hand import (
@@ -34,6 +33,7 @@ from ..batch import (
     rejected_arm_result,
     validated_arm_commands,
 )
+from ..mujoco_quaternion import quaternion_xyzw_from_matrix
 from ..xarm_batch import (
     XArmMirrorView,
     gripper_motion_model,
@@ -253,8 +253,10 @@ class MujocoBackend:
 
     def _pose(self, arm: _ArmIndices) -> Pose:
         position = self.data.site_xpos[arm.tcp]
-        rotation = Rotation.from_matrix(self.data.site_xmat[arm.tcp].reshape(3, 3))
-        return Pose(tuple(position), tuple(rotation.as_quat()))
+        quaternion = quaternion_xyzw_from_matrix(
+            self.data.site_xmat[arm.tcp].reshape(3, 3)
+        )
+        return Pose(tuple(position), quaternion)
 
     @property
     def lifecycle_state(self) -> str:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from scipy.spatial.transform import Rotation
 
 from body_integration_toolkit.backends import xarm_batch
 from body_integration_toolkit.backends.xarm_batch import _scaled_pose
@@ -65,3 +66,39 @@ def test_slerp_matches_scipy_rotation_oracle_for_representative_interpolations()
 
         assert actual_matrix == pytest.approx(oracle, abs=2e-14)
         assert np.linalg.norm(actual.quaternion_xyzw) == pytest.approx(1.0)
+
+
+def test_mujoco_matrix_quaternion_matches_scipy_oracle():
+    from body_integration_toolkit.backends.mujoco_quaternion import (
+        quaternion_xyzw_from_matrix,
+    )
+
+    def canonical(values):
+        array = np.asarray(values, dtype=float)
+        pivot = int(np.argmax(np.abs(array)))
+        return -array if array[pivot] < 0.0 else array
+
+    rng = np.random.default_rng(20261210)
+    for _ in range(512):
+        matrix = Rotation.random(random_state=rng).as_matrix()
+        expected = canonical(Rotation.from_matrix(matrix).as_quat())
+        actual = canonical(quaternion_xyzw_from_matrix(matrix))
+        np.testing.assert_allclose(actual, expected, rtol=0.0, atol=2e-15)
+
+
+def test_mujoco_matrix_quaternion_handles_representative_exact_rotations():
+    from body_integration_toolkit.backends.mujoco_quaternion import (
+        quaternion_xyzw_from_matrix,
+    )
+
+    for matrix in (
+        np.eye(3),
+        np.diag((1.0, -1.0, -1.0)),
+        np.diag((-1.0, 1.0, -1.0)),
+        np.diag((-1.0, -1.0, 1.0)),
+        np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]),
+    ):
+        quat = np.asarray(quaternion_xyzw_from_matrix(matrix), dtype=float)
+        np.testing.assert_allclose(np.linalg.norm(quat), 1.0, atol=1e-15)
+        reconstructed = Rotation.from_quat(quat).as_matrix()
+        np.testing.assert_allclose(reconstructed, matrix, atol=2e-15)

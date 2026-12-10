@@ -10,10 +10,10 @@ from math import isfinite
 from typing import Any
 
 import numpy as np
-from scipy.spatial.transform import Rotation
 
 from ..contracts import ArmCommand, ArmCommandResult, Pose
 from .batch import rejected_arm_result
+from .mujoco_quaternion import quaternion_xyzw_from_matrix
 
 # Rejection reasons caused by swept-path clearance or an operational workspace
 # boundary, where executing a shorter prefix of the same motion can still certify.
@@ -58,10 +58,11 @@ def _current_tcp_pose(mirror, arm_id: str) -> Pose:
     """Read one arm's TCP pose straight from the synchronized mirror state."""
     arm = mirror.arms[arm_id]
     position = mirror.data.site_xpos[arm.tcp]
-    rotation = Rotation.from_matrix(mirror.data.site_xmat[arm.tcp].reshape(3, 3))
+    quaternion = quaternion_xyzw_from_matrix(
+        mirror.data.site_xmat[arm.tcp].reshape(3, 3)
+    )
     px, py, pz = (float(v) for v in position)
-    qx, qy, qz, qw = (float(v) for v in rotation.as_quat())
-    return Pose((px, py, pz), (qx, qy, qz, qw))
+    return Pose((px, py, pz), quaternion)
 
 
 def _scaled_pose(origin: Pose, target: Pose, fraction: float) -> Pose:

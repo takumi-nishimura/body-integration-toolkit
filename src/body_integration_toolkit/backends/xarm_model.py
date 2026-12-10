@@ -18,8 +18,8 @@ from typing import Any, cast
 import mujoco
 import numpy as np
 from scipy.spatial import ConvexHull, QhullError
-from scipy.spatial.transform import Rotation
 
+from .mujoco_quaternion import quaternion_xyzw_from_matrix
 from ..bodies.assets import BodyAssets, XmlAsset, resolve_body_assets
 from ..bodies.hand import XARM_GRIPPER_DRIVER_TRAVEL_RAD, XARM_GRIPPER_MODEL
 from ..bodies.head_camera import OVERVIEW_GROUP, HeadCameraRig
@@ -600,8 +600,10 @@ class XArmMirrorModel:
         """Return the mirrored TCP pose in the body root frame."""
         arm = self.arms[target_id]
         position = self.data.site_xpos[arm.tcp]
-        rotation = Rotation.from_matrix(self.data.site_xmat[arm.tcp].reshape(3, 3))
-        return Pose(tuple(position), tuple(rotation.as_quat()))
+        quaternion = quaternion_xyzw_from_matrix(
+            self.data.site_xmat[arm.tcp].reshape(3, 3)
+        )
+        return Pose(tuple(position), quaternion)
 
     def inspect_target(self, target_id: str, target: Pose) -> XArmTargetInspection:
         """Predict one Cartesian target without mutating the synchronized mirror."""
@@ -1917,10 +1919,8 @@ class XArmBatchCertificationSession:
             binding = mirror.arms[arm_id]
             current_tcp = Pose(
                 tuple(source.site_xpos[binding.tcp]),
-                tuple(
-                    Rotation.from_matrix(
-                        source.site_xmat[binding.tcp].reshape(3, 3)
-                    ).as_quat()
+                quaternion_xyzw_from_matrix(
+                    source.site_xmat[binding.tcp].reshape(3, 3)
                 ),
             )
             if target == current_tcp:
@@ -2099,10 +2099,11 @@ class XArmBatchCertificationSession:
         poses = {}
         for arm_id in joints:
             binding = self.mirror.arms[arm_id]
-            rotation = Rotation.from_matrix(data.site_xmat[binding.tcp].reshape(3, 3))
+            quaternion = quaternion_xyzw_from_matrix(
+                data.site_xmat[binding.tcp].reshape(3, 3)
+            )
             px, py, pz = (float(v) for v in data.site_xpos[binding.tcp])
-            qx, qy, qz, qw = (float(v) for v in rotation.as_quat())
-            poses[arm_id] = Pose((px, py, pz), (qx, qy, qz, qw))
+            poses[arm_id] = Pose((px, py, pz), quaternion)
         self._prefix_tcp_pose_cache[fraction] = poses
         return poses
 
