@@ -12,6 +12,7 @@ from typing import cast
 import numpy as np
 import pytest
 
+from body_integration_toolkit.backends import xarm_model
 from body_integration_toolkit.backends.sim.mujoco import MujocoBackend
 from body_integration_toolkit.backends.xarm_model import (
     _signed_aabb_distance_lower_bound,
@@ -184,6 +185,42 @@ def test_ik_reach_boundary_executes_certified_prefix_instead_of_latching():
     assert 0.0 < scaling["fraction"] < 1.0
 
 
+def test_cartesian_prefix_search_reuses_successful_ik_as_seed(monkeypatch):
+    with prepared_full_body_backend() as sim:
+        start = sim.observe()["left_arm"].pose
+        target = Pose((0.50, 0.0, 0.75), start.quaternion_xyzw)
+        original_solve = xarm_model.solve_xarm_tcp_ik
+        calls = []
+
+        def solve_spy(model, source, scratch, arm, solve_target, **kwargs):
+            converged = original_solve(
+                model, source, scratch, arm, solve_target, **kwargs
+            )
+            calls.append(
+                {
+                    "seed": kwargs.get("initial_joints"),
+                    "joints": tuple(float(v) for v in scratch.qpos[arm.qpos]),
+                    "converged": converged,
+                }
+            )
+            return converged
+
+        monkeypatch.setattr(xarm_model, "solve_xarm_tcp_ik", solve_spy)
+        result = sim.send("left_arm", target)
+
+        assert result.reason == ""
+        seeded = [call for call in calls if call["seed"] is not None]
+        assert seeded
+        for index, call in enumerate(calls):
+            if call["seed"] is None:
+                continue
+            seed = tuple(float(v) for v in call["seed"])
+            assert any(
+                prior["converged"] and prior["joints"] == seed
+                for prior in calls[:index]
+            )
+
+
 def test_workspace_boundary_executes_certified_prefix_instead_of_rejecting():
     with prepared_full_body_backend() as sim:
         start = sim.observe()["left_arm"].pose
@@ -213,3 +250,60 @@ def test_workspace_boundary_executes_certified_prefix_instead_of_rejecting():
     assert body.safety.tcp_bounds_m["left_arm"].contains(
         result.accepted_target.position
     )
+
+
+def test_successful_ik_seed_extraction_ignores_malformed_arm_entries():
+    from body_integration_toolkit.backends.xarm_batch import _successful_ik_seeds
+
+    assert (
+        _successful_ik_seeds(
+            {
+                "arms": {
+                    "bad_type": {"joint_positions": ("bad",) * 7},
+                    "bad_length": {"joint_positions": (0.0,) * 6},
+                    "bad_finite": {"joint_positions": (0.0, float("nan")) + (0.0,) * 5},
+                    "too_large": {"joint_positions": (10**10000,) * 7},
+                }
+            }
+        )
+        == {}
+    )
+    assert _successful_ik_seeds({"arms": []}) == {}
+
+
+def test_malformed_custom_inspector_joint_positions_fail_closed_in_fraction_search():
+    from body_integration_toolkit.backends.xarm_batch import prepare_xarm_batch
+
+    huge = 10**10000
+
+    def malformed_inspector(mirror, targets, safety_config):
+        return {
+            "status": "rejected",
+            "reason": "ik_no_convergence",
+            "evidence": {"test": "malformed_joint_positions"},
+            "arms": {
+                arm_id: {
+                    "reason": "ik_no_convergence",
+                    "evidence": {},
+                    "joint_positions": (huge,) * 7,
+                }
+                for arm_id in targets
+            },
+        }
+
+    with prepared_full_body_backend() as sim:
+        start = sim.observe()["left_arm"].pose
+        commands = (
+            ArmCommand("left_arm", Pose((0.50, 0.0, 0.75), start.quaternion_xyzw), 1),
+            ArmCommand("right_arm", sim.observe()["right_arm"].pose, 2),
+        )
+        preparation = prepare_xarm_batch(
+            commands,
+            sim._safety_mirror,
+            malformed_inspector,
+            sim._batch_safety_config,
+        )
+
+    assert not preparation.write_authorized
+    assert preparation.reason == "batch_geometry_invalid"
+    assert preparation.evidence["error"]["type"] == "OverflowError"

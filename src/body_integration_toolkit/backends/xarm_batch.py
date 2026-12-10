@@ -206,6 +206,18 @@ def _supports_margin_override(inspector) -> bool:
     )
 
 
+def _supports_ik_seeds(inspector) -> bool:
+    """Check the optional production-inspector keyword without invoking it."""
+    try:
+        parameters = signature(inspector).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(
+        parameter.name == "ik_seeds" or parameter.kind is Parameter.VAR_KEYWORD
+        for parameter in parameters
+    )
+
+
 def _optional_inspection(
     inspector,
     mirror,
@@ -213,19 +225,18 @@ def _optional_inspection(
     safety_config,
     *,
     margin_override_m: float | None = None,
+    ik_seeds=None,
 ):
     """Inspect one optional escape candidate, failing closed on inspector errors."""
     if margin_override_m is not None and not _supports_margin_override(inspector):
         return None
+    kwargs = {}
+    if margin_override_m is not None:
+        kwargs["clearance_margin_override_m"] = margin_override_m
+    if ik_seeds is not None and _supports_ik_seeds(inspector):
+        kwargs["ik_seeds"] = ik_seeds
     try:
-        if margin_override_m is None:
-            return inspector(mirror, targets, safety_config)
-        return inspector(
-            mirror,
-            targets,
-            safety_config,
-            clearance_margin_override_m=margin_override_m,
-        )
+        return inspector(mirror, targets, safety_config, **kwargs)
     except Exception:  # noqa: BLE001 - an optional candidate is simply not certified.
         return None
 
@@ -268,6 +279,23 @@ def _joint_prefix_search(
         return 0.0, None
 
 
+def _successful_ik_seeds(raw) -> dict[str, tuple[float, ...]]:
+    seeds = {}
+    arms = _field(raw, "arms", {}) or {}
+    if not isinstance(arms, Mapping):
+        return seeds
+    for arm_id, entry in arms.items():
+        try:
+            values = tuple(
+                float(v) for v in (_field(entry, "joint_positions", ()) or ())
+            )
+        except Exception:  # noqa: BLE001 - malformed custom evidence provides no seed.
+            continue
+        if len(values) == 7 and np.all(np.isfinite(values)):
+            seeds[arm_id] = values
+    return seeds
+
+
 def _certified_fraction_search(
     inspector,
     mirror,
@@ -276,11 +304,17 @@ def _certified_fraction_search(
     safety_config,
     *,
     margin_override_m: float | None = None,
+    initial_inspection=None,
 ) -> tuple[float, Any | None]:
     """Find the largest bisection fraction certified by one inspection mode."""
     low, high = 0.0, 1.0
     fraction = 0.0
     certified_raw = None
+    ik_seeds = (
+        _successful_ik_seeds(initial_inspection)
+        if initial_inspection is not None
+        else {}
+    )
     for _ in range(_SCALING_ITERATIONS):
         mid = 0.5 * (low + high)
         scaled_targets = {
@@ -293,7 +327,10 @@ def _certified_fraction_search(
             scaled_targets,
             safety_config,
             margin_override_m=margin_override_m,
+            ik_seeds=ik_seeds,
         )
+        if candidate is not None:
+            ik_seeds.update(_successful_ik_seeds(candidate))
         if candidate is not None and _inspection_clear(candidate):
             fraction = mid
             certified_raw = candidate
@@ -401,7 +438,12 @@ def prepare_xarm_batch(
                 fraction, scaled_raw = _joint_prefix_search(certification_session)
             else:
                 fraction, scaled_raw = _certified_fraction_search(
-                    inspector, mirror, currents, targets, safety_config
+                    inspector,
+                    mirror,
+                    currents,
+                    targets,
+                    safety_config,
+                    initial_inspection=raw,
                 )
             certificate = "margin_certified"
             escape_margin = None
@@ -443,6 +485,7 @@ def prepare_xarm_batch(
                     targets,
                     safety_config,
                     margin_override_m=escape_margin,
+                    initial_inspection=raw,
                 )
             certificate = "escape_non_worsening"
             if scaled_raw is not None:
@@ -504,7 +547,7 @@ def prepare_xarm_batch(
             reasons[arm_id] = reason
             arm_evidence[arm_id] = evidence
             joints[arm_id] = values
-    except (TypeError, ValueError) as exc:
+    except Exception as exc:  # noqa: BLE001 - invalid geometry evidence must fail closed.
         return _failure(
             commands,
             "batch_geometry_invalid",

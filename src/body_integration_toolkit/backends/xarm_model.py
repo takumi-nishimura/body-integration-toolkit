@@ -356,13 +356,21 @@ def solve_xarm_tcp_ik(
     scratch: mj.MjData,
     arm: XArmIndices,
     target: Pose,
+    *,
+    initial_joints: Sequence[float] | None = None,
 ) -> bool:
     """Solve the shared six-dimensional TCP IK into ``scratch``.
 
-    Iteration starts from the joint positions in ``source`` and never mutates them.
-    The returned scratch configuration is meaningful only when this returns True.
+    Iteration starts from ``initial_joints`` when supplied, otherwise from the
+    joint positions in ``source``. It never mutates ``source``. The returned
+    scratch configuration is meaningful only when this returns True.
     """
     scratch.qpos[:] = source.qpos
+    if initial_joints is not None:
+        seed = np.asarray(initial_joints, dtype=float)
+        if seed.shape != (7,) or not np.all(np.isfinite(seed)):
+            raise ValueError("IK seed must contain seven finite joint positions")
+        scratch.qpos[arm.qpos] = seed
     lower, upper = arm.limits.T
     scratch.qpos[arm.qpos] = np.clip(scratch.qpos[arm.qpos], lower, upper)
     target_xyzw = np.asarray(target.quaternion_xyzw, dtype=float)
@@ -378,6 +386,11 @@ def solve_xarm_tcp_ik(
     desired = desired_flat.reshape(3, 3)
     jacp = np.empty((3, model.nv))
     jacr = np.empty_like(jacp)
+    jac = np.empty((6, 7), dtype=float)
+    error6 = np.empty(6, dtype=float)
+    gram = np.empty((6, 6), dtype=float)
+    dq = np.empty(7, dtype=float)
+    updated = np.empty(7, dtype=float)
     damping = 0.02**2 * np.eye(6)
     error = np.empty((3, 3), dtype=float)
     error_quat = np.empty(4, dtype=float)
@@ -396,11 +409,19 @@ def solve_xarm_tcp_ik(
             return True
         mj.mj_comPos(model, scratch)
         mj.mj_jacSite(model, scratch, jacp, jacr, arm.tcp)
-        jac = np.vstack((jacp[:, arm.dofs], jacr[:, arm.dofs]))
-        dq = jac.T @ np.linalg.solve(jac @ jac.T + damping, np.r_[dp, dr])
+        jac[:3, :] = jacp[:, arm.dofs]
+        jac[3:, :] = jacr[:, arm.dofs]
+        error6[:3] = dp
+        error6[3:] = dr
+        np.matmul(jac, jac.T, out=gram)
+        gram += damping
+        solution = np.linalg.solve(gram, error6)
+        np.matmul(jac.T, solution, out=dq)
         dq *= min(1.0, 0.2 / max(np.max(np.abs(dq)), 1e-12))
         q = scratch.qpos[arm.qpos]
-        scratch.qpos[arm.qpos] = np.clip(q + dq, lower, upper)
+        np.add(q, dq, out=updated)
+        np.clip(updated, lower, upper, out=updated)
+        scratch.qpos[arm.qpos] = updated
     return False
 
 
@@ -1761,7 +1782,10 @@ class XArmBatchCertificationSession:
         mirror: XArmMirrorModel,
         targets: Mapping[str, Pose],
         safety_config: XArmSafetyConfig | None,
+        *,
+        ik_seeds: Mapping[str, Sequence[float]] | None = None,
     ) -> None:
+        self._ik_seeds = dict(ik_seeds or {})
         self.mirror = mirror
         self.targets = dict(targets)
         self.safety_config = safety_config
@@ -1929,7 +1953,14 @@ class XArmBatchCertificationSession:
                 solved = True
                 scratch.qpos[binding.qpos] = source.qpos[binding.qpos]
             else:
-                solved = solve_xarm_tcp_ik(model, source, scratch, binding, target)
+                solved = solve_xarm_tcp_ik(
+                    model,
+                    source,
+                    scratch,
+                    binding,
+                    target,
+                    initial_joints=self._ik_seeds.get(arm_id),
+                )
             target_details[arm_id]["ik"] = {"converged": solved}
             if solved:
                 solutions[arm_id] = tuple(float(v) for v in scratch.qpos[binding.qpos])
@@ -3886,9 +3917,12 @@ def inspect_xarm_batch_with_session(
     safety_config: XArmSafetyConfig | None,
     *,
     clearance_margin_override_m: float | None = None,
+    ik_seeds: Mapping[str, Sequence[float]] | None = None,
 ) -> tuple[XArmBatchInspection, XArmBatchCertificationSession]:
     """Inspect the full target while exposing its scoped nested session."""
-    session = XArmBatchCertificationSession(mirror, targets, safety_config)
+    session = XArmBatchCertificationSession(
+        mirror, targets, safety_config, ik_seeds=ik_seeds
+    )
     inspection = session.inspect_prefix(
         1.0, clearance_margin_override_m=clearance_margin_override_m
     )
@@ -3901,6 +3935,7 @@ def inspect_xarm_batch(
     safety_config: XArmSafetyConfig | None,
     *,
     clearance_margin_override_m: float | None = None,
+    ik_seeds: Mapping[str, Sequence[float]] | None = None,
 ) -> XArmBatchInspection:
     """Inspect all requested arm targets on one synchronized mirror snapshot.
 
@@ -3915,5 +3950,6 @@ def inspect_xarm_batch(
         targets,
         safety_config,
         clearance_margin_override_m=clearance_margin_override_m,
+        ik_seeds=ik_seeds,
     )
     return inspection
