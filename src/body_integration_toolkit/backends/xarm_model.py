@@ -1753,6 +1753,84 @@ def prepare_safety_geometry(mirror) -> _SafetyModelGeometry:
     return mirror._safety_geometry
 
 
+_WORKSPACE_ESCAPE_TOLERANCE_M = 1e-12
+_WORKSPACE_PATH_MAX_DEPTH = 8
+# Each mixed second derivative of the revolute chain has at most two unit
+# cross-product terms acting on a moment arm no longer than the chain reach;
+# diagonal derivatives have one. The factor therefore conservatively covers
+# the ordered-pair expansion and floating-point evaluation.
+_WORKSPACE_PATH_ACCELERATION_MARGIN = 2.0
+_WORKSPACE_PATH_ENDPOINT_ROUNDOFF_M = 1e-15
+
+
+def _axis_violation_amounts(
+    bounds, position: tuple[float, float, float]
+) -> tuple[tuple[float, float], ...]:
+    """Return positive lower/upper violation amounts for each axis."""
+    amounts = []
+    for value, lower, upper in zip(
+        position, bounds.minimum, bounds.maximum, strict=True
+    ):
+        value = float(value)
+        amounts.append((max(0.0, lower - value), max(0.0, value - upper)))
+    return tuple(amounts)
+
+
+def _outside_distance(amounts: tuple[tuple[float, float], ...]) -> float:
+    return sqrt(sum(amount * amount for axis in amounts for amount in axis))
+
+
+def _workspace_non_worsening(
+    bounds,
+    current_position: tuple[float, float, float],
+    target_position: tuple[float, float, float],
+) -> tuple[bool, dict[str, object]]:
+    """Evaluate the workspace-violation escape gate for one endpoint.
+
+    The escape is intentionally stricter than a smaller aggregate distance alone:
+    no lower/upper axis violation may increase, and the Euclidean outside distance
+    must strictly decrease. A retreat cannot therefore trade one violated face for
+    a newly violated face. The endpoint may either remain outside or re-enter the
+    workspace; the joint-linear path certificate decides which motions are safe.
+    """
+    current_amounts = _axis_violation_amounts(bounds, current_position)
+    target_amounts = _axis_violation_amounts(bounds, target_position)
+    current_distance = _outside_distance(current_amounts)
+    target_distance = _outside_distance(target_amounts)
+    componentwise_not_worse = all(
+        target_side <= current_side + _WORKSPACE_ESCAPE_TOLERANCE_M
+        for current_axis, target_axis in zip(
+            current_amounts, target_amounts, strict=True
+        )
+        for current_side, target_side in zip(current_axis, target_axis, strict=True)
+    )
+    reduction = current_distance - target_distance
+    allowed = (
+        current_distance > 0.0
+        and componentwise_not_worse
+        and reduction > _WORKSPACE_ESCAPE_TOLERANCE_M
+    )
+    evidence: dict[str, object] = {
+        "kind": "non_worsening",
+        "metric": "componentwise_axis_violation_and_euclidean_outside_distance",
+        "current_outside_distance_m": current_distance,
+        "target_outside_distance_m": target_distance,
+        "target_inside_bounds": target_distance == 0.0,
+        "reduction_m": reduction,
+        "componentwise_not_worse": componentwise_not_worse,
+        "tolerance_m": _WORKSPACE_ESCAPE_TOLERANCE_M,
+        "allowed": allowed,
+    }
+    return allowed, evidence
+
+
+def _workspace_margin_budget(start_margin: float, end_margin: float) -> float:
+    """Return the interpolation-error budget implied by two endpoint margins."""
+    start = max(0.0, float(start_margin))
+    end = max(0.0, float(end_margin))
+    return (sqrt(start) + sqrt(end)) ** 2
+
+
 @dataclass
 class _XArmBatchContext:
     """Validated target kinematics shared by one nested certification session."""
@@ -1822,9 +1900,12 @@ class XArmBatchCertificationSession:
         ] = {}
         self._scan_cache: dict[tuple[object, ...], _SweepScanRecord] = {}
         self._prefix_tcp_pose_cache: dict[float, dict[str, Pose]] = {}
+        self._prefix_tcp_data: mj.MjData | None = None
         self.total_configuration_checks = 0
         self.total_distance_queries = 0
         self.scan_cache_hits = 0
+        self.workspace_path_endpoint_fk_evaluations = 0
+        self.workspace_path_interval_evaluations = 0
 
     def _batch(
         self,
@@ -1912,21 +1993,39 @@ class XArmBatchCertificationSession:
             )
             return
 
+        source = mirror.data
         bounds_details: dict[str, dict[str, object]] = {}
         violating = []
         for arm_id, target in targets.items():
             bounds = safety_config.tcp_bounds_m[arm_id]
             violations = bounds.violations(target.position)
-            bounds_details[arm_id] = {
-                "tcp_bounds": {
-                    **bounds.evidence(),
-                    "inside": not violations,
-                    "violations": violations,
-                    "frame": "body_root",
-                    "unit": "m",
-                }
-            }
+            escape_evidence = None
+            escape_allowed = False
+            current_violations = []
             if violations:
+                binding = mirror.arms[arm_id]
+                site_position = source.site_xpos[binding.tcp]
+                current_position = (
+                    float(site_position[0]),
+                    float(site_position[1]),
+                    float(site_position[2]),
+                )
+                current_violations = bounds.violations(current_position)
+                escape_allowed, escape_evidence = _workspace_non_worsening(
+                    bounds, current_position, target.position
+                )
+            tcp_bounds = {
+                **bounds.evidence(),
+                "inside": not violations,
+                "violations": violations,
+                "current_violations": current_violations,
+                "frame": "body_root",
+                "unit": "m",
+            }
+            if escape_evidence is not None:
+                tcp_bounds["workspace_escape"] = escape_evidence
+            bounds_details[arm_id] = {"tcp_bounds": tcp_bounds}
+            if violations and not escape_allowed:
                 violating.append(arm_id)
         if violating:
             self._set_preparation_rejection(
@@ -2062,18 +2161,12 @@ class XArmBatchCertificationSession:
                 {"stage": "certification_session", "fail_closed": True},
                 {arm_id: "batch_geometry_invalid" for arm_id in self.targets},
             )
-        inspection = self._sweep(
+        endpoint_rejection = self._endpoint_bounds_rejection(fraction)
+        if endpoint_rejection is not None:
+            return endpoint_rejection
+        return self._sweep(
             fraction, clearance_margin_override_m=clearance_margin_override_m
         )
-        if (
-            inspection.status == "clear"
-            and not inspection.reason
-            and not any(entry.reason for entry in inspection.arms.values())
-        ):
-            endpoint_rejection = self._endpoint_bounds_rejection(fraction)
-            if endpoint_rejection is not None:
-                return endpoint_rejection
-        return inspection
 
     def inspect_zero_motion(self) -> XArmBatchInspection:
         """Inspect the exact shared start configuration without sweeping a volume."""
@@ -2136,7 +2229,9 @@ class XArmBatchCertificationSession:
         cached = self._prefix_tcp_pose_cache.get(fraction)
         if cached is not None:
             return cached
-        data = mj.MjData(self.mirror.model)
+        if self._prefix_tcp_data is None:
+            self._prefix_tcp_data = mj.MjData(self.mirror.model)
+        data = self._prefix_tcp_data
         data.qpos[:] = self._snapshot_qpos
         joints = self.joint_positions_at_fraction(fraction)
         for arm_id, values in joints.items():
@@ -2152,6 +2247,168 @@ class XArmBatchCertificationSession:
             poses[arm_id] = Pose((px, py, pz), quaternion)
         self._prefix_tcp_pose_cache[fraction] = poses
         return poses
+
+    def _workspace_path_certificate(
+        self,
+        arm_id: str,
+        fraction: float,
+        bounds,
+        current_position: tuple[float, float, float],
+    ) -> dict[str, object]:
+        """Certify non-worsening workspace violation along one joint-linear prefix.
+
+        The certificate uses exact forward kinematics at adaptive interval endpoints.
+        Within an interval it compares the linearly interpolated endpoint margins
+        with a conservative second-derivative bound for the TCP path. Subdivision
+        is fail-closed: an unresolved interval rejects the candidate rather than
+        treating endpoint improvement as proof of path improvement.
+        """
+        context = self._context
+        if context is None:
+            raise RuntimeError("certification session was not prepared")
+        binding = self.mirror.arms[arm_id]
+        current_amounts = _axis_violation_amounts(bounds, current_position)
+        lower = tuple(
+            lo - amounts[0] - _WORKSPACE_ESCAPE_TOLERANCE_M
+            for lo, amounts in zip(bounds.minimum, current_amounts, strict=True)
+        )
+        upper = tuple(
+            hi + amounts[1] + _WORKSPACE_ESCAPE_TOLERANCE_M
+            for hi, amounts in zip(bounds.maximum, current_amounts, strict=True)
+        )
+        delta = context.deltas[arm_id]
+        angular_sum = float(np.sum(np.abs(delta)))
+        base_evidence: dict[str, object] = {
+            "kind": "joint_linear_path_non_worsening",
+            "method": "adaptive_endpoint_fk_with_second_derivative_bound",
+            "allowed_box_minimum_m": [float(v) for v in lower],
+            "allowed_box_maximum_m": [float(v) for v in upper],
+            "prefix_fraction": float(fraction),
+            "max_depth": _WORKSPACE_PATH_MAX_DEPTH,
+        }
+        if fraction == 0.0 or angular_sum <= 1e-15:
+            return {
+                **base_evidence,
+                "status": "clear",
+                "stationary": True,
+                "configuration_checks": 0,
+                "certified_intervals": 0,
+                "max_depth_reached": 0,
+            }
+
+        acceleration_bound = (
+            _WORKSPACE_PATH_ACCELERATION_MARGIN
+            * float(binding.reach_bound)
+            * angular_sum
+            * angular_sum
+        )
+        interval_evaluations = 0
+        endpoint_fk_evaluations = 0
+        certified_intervals = 0
+        max_depth_reached = 0
+
+        def position_at(value: float) -> tuple[float, float, float]:
+            nonlocal endpoint_fk_evaluations
+            endpoint_fk_evaluations += 1
+            return self.tcp_poses_at_fraction(float(value))[arm_id].position
+
+        def endpoint_violation(
+            value: float, position: tuple[float, float, float]
+        ) -> dict[str, object] | None:
+            lower_excess = [
+                max(0.0, lo - float(p)) for lo, p in zip(lower, position, strict=True)
+            ]
+            upper_excess = [
+                max(0.0, float(p) - hi) for p, hi in zip(position, upper, strict=True)
+            ]
+            if (
+                max(lower_excess) <= _WORKSPACE_PATH_ENDPOINT_ROUNDOFF_M
+                and max(upper_excess) <= _WORKSPACE_PATH_ENDPOINT_ROUNDOFF_M
+            ):
+                return None
+            return {
+                "fraction": float(value),
+                "position_m": [float(v) for v in position],
+                "lower_violation_m": [float(v) for v in lower_excess],
+                "upper_violation_m": [float(v) for v in upper_excess],
+            }
+
+        def certify_interval(
+            start: float,
+            end: float,
+            start_position: tuple[float, float, float],
+            end_position: tuple[float, float, float],
+            depth: int,
+        ) -> dict[str, object]:
+            nonlocal interval_evaluations, certified_intervals, max_depth_reached
+            interval_evaluations += 1
+            max_depth_reached = max(max_depth_reached, depth)
+            for value, position in ((start, start_position), (end, end_position)):
+                violation = endpoint_violation(value, position)
+                if violation is not None:
+                    return {"status": "violation", "violation": violation}
+
+            width = end - start
+            error_coefficient = 0.5 * acceleration_bound * width * width
+            uncertain_constraints = []
+            for axis in range(3):
+                lower_start = start_position[axis] - lower[axis]
+                lower_end = end_position[axis] - lower[axis]
+                upper_start = upper[axis] - start_position[axis]
+                upper_end = upper[axis] - end_position[axis]
+                for side, margins in (
+                    ("minimum", (lower_start, lower_end)),
+                    ("maximum", (upper_start, upper_end)),
+                ):
+                    budget = _workspace_margin_budget(*margins)
+                    if error_coefficient > budget:
+                        uncertain_constraints.append(
+                            {
+                                "axis": ("x", "y", "z")[axis],
+                                "limit": side,
+                                "start_margin_m": float(margins[0]),
+                                "end_margin_m": float(margins[1]),
+                                "margin_budget_m": float(budget),
+                                "error_coefficient_m": float(error_coefficient),
+                            }
+                        )
+            if not uncertain_constraints:
+                certified_intervals += 1
+                return {"status": "clear"}
+            if depth >= _WORKSPACE_PATH_MAX_DEPTH:
+                return {
+                    "status": "uncertain",
+                    "uncertain_interval": [float(start), float(end)],
+                    "uncertain_constraints": uncertain_constraints,
+                }
+
+            middle = 0.5 * (start + end)
+            middle_position = position_at(middle)
+            first = certify_interval(
+                start, middle, start_position, middle_position, depth + 1
+            )
+            if first["status"] != "clear":
+                return first
+            return certify_interval(
+                middle, end, middle_position, end_position, depth + 1
+            )
+
+        start_position = position_at(0.0)
+        end_position = position_at(fraction)
+        result = certify_interval(0.0, float(fraction), start_position, end_position, 0)
+        self.workspace_path_endpoint_fk_evaluations += endpoint_fk_evaluations
+        self.workspace_path_interval_evaluations += interval_evaluations
+        return {
+            **base_evidence,
+            **result,
+            "stationary": False,
+            "acceleration_bound_m_per_fraction2": float(acceleration_bound),
+            "acceleration_margin_factor": _WORKSPACE_PATH_ACCELERATION_MARGIN,
+            "configuration_checks": endpoint_fk_evaluations,
+            "interval_evaluations": interval_evaluations,
+            "certified_intervals": certified_intervals,
+            "max_depth_reached": max_depth_reached,
+        }
 
     def _endpoint_bounds_rejection(self, fraction: float) -> XArmBatchInspection | None:
         """Validate the actual FK endpoint of a nonzero joint-space prefix."""
@@ -2178,20 +2435,48 @@ class XArmBatchCertificationSession:
             position = poses[arm_id].position
             violations = bounds.violations(position)
             positions[arm_id] = position
-            arm_details[arm_id] = {
-                "tcp_bounds": {
-                    **bounds.evidence(),
-                    "inside": not violations,
-                    "violations": violations,
-                    "frame": "body_root",
-                    "unit": "m",
-                    "evaluated_at": "fk_prefix_endpoint",
-                    "prefix_fraction": float(fraction),
-                }
+            binding = self.mirror.arms[arm_id]
+            site_position = self.mirror.data.site_xpos[binding.tcp]
+            current_position = (
+                float(site_position[0]),
+                float(site_position[1]),
+                float(site_position[2]),
+            )
+            current_outside = (
+                _outside_distance(_axis_violation_amounts(bounds, current_position))
+                > 0.0
+            )
+            escape_evidence = None
+            escape_allowed = False
+            if violations or current_outside:
+                escape_allowed, escape_evidence = _workspace_non_worsening(
+                    bounds, current_position, position
+                )
+                if escape_allowed:
+                    path = self._workspace_path_certificate(
+                        arm_id, fraction, bounds, current_position
+                    )
+                    escape_evidence["path"] = path
+                    escape_allowed = path["status"] == "clear"
+                    escape_evidence["allowed"] = escape_allowed
+            tcp_bounds = {
+                **bounds.evidence(),
+                "inside": not violations,
+                "violations": violations,
+                "current_violations": bounds.violations(current_position),
+                "frame": "body_root",
+                "unit": "m",
+                "evaluated_at": "fk_prefix_endpoint",
+                "prefix_fraction": float(fraction),
             }
-            if violations:
+            if escape_evidence is not None:
+                tcp_bounds["workspace_escape"] = escape_evidence
+            arm_details[arm_id] = {"tcp_bounds": tcp_bounds}
+            if (violations or current_outside) and not escape_allowed:
                 violating.append(arm_id)
         if not violating:
+            for arm_id, details in arm_details.items():
+                context.target_details[arm_id].update(details)
             return None
         return self._batch(
             "reject",
@@ -2221,12 +2506,20 @@ class XArmBatchCertificationSession:
         )
 
     def workload(self) -> dict[str, int]:
-        """Return actual unique sweep work performed inside this nested session."""
-        return {
+        """Return actual certification work performed inside this nested session."""
+        workload = {
             "configuration_checks": self.total_configuration_checks,
             "distance_queries": self.total_distance_queries,
             "scan_cache_hits": self.scan_cache_hits,
         }
+        if self.workspace_path_endpoint_fk_evaluations:
+            workload["workspace_path_endpoint_fk_evaluations"] = (
+                self.workspace_path_endpoint_fk_evaluations
+            )
+            workload["workspace_path_interval_evaluations"] = (
+                self.workspace_path_interval_evaluations
+            )
+        return workload
 
     def _sweep(
         self,
@@ -3838,6 +4131,13 @@ class XArmBatchCertificationSession:
             else float(state.worst_certified_clearance),
             "worst_pair": state.worst_pair,
         }
+        if self.workspace_path_endpoint_fk_evaluations:
+            model_evidence["session_workspace_path_endpoint_fk_evaluations"] = (
+                self.workspace_path_endpoint_fk_evaluations
+            )
+            model_evidence["session_workspace_path_interval_evaluations"] = (
+                self.workspace_path_interval_evaluations
+            )
         if safety_config.gripper_motion_model == "fixed_at_snapshot":
             hardware_assumptions.append(
                 "dispatcher has verified that all grippers remain fixed at their snapshot openings"

@@ -825,3 +825,31 @@ def test_broadphase_fast_path_matches_fallbacks_under_subdivision(
         assert opt_worst["certified_clearance_m"] == pytest.approx(
             base_worst["certified_clearance_m"], abs=1e-12
         )
+
+
+def test_workspace_escape_requires_componentwise_non_worsening_and_strict_reduction():
+    bounds = AxisAlignedBounds((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))
+    current = (1.10, 0.5, 0.5)
+
+    inward, inward_evidence = xarm_model._workspace_non_worsening(
+        bounds, current, (1.05, 0.5, 0.5)
+    )
+    assert inward
+    assert inward_evidence["reduction_m"] == pytest.approx(0.05)
+
+    inside, inside_evidence = xarm_model._workspace_non_worsening(
+        bounds, current, (0.95, 0.5, 0.5)
+    )
+    assert inside
+    assert inside_evidence["target_inside_bounds"]
+    assert inside_evidence["reduction_m"] == pytest.approx(0.10)
+
+    traded, traded_evidence = xarm_model._workspace_non_worsening(
+        bounds, current, (1.02, 0.5, -0.01)
+    )
+    assert not traded
+    assert not traded_evidence["componentwise_not_worse"]
+
+    for endpoint in ((1.10, 0.5, 0.5), (1.11, 0.5, 0.5)):
+        allowed, _ = xarm_model._workspace_non_worsening(bounds, current, endpoint)
+        assert not allowed

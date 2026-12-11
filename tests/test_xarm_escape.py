@@ -461,3 +461,204 @@ def test_scripted_wall_entry_then_escape_retreat_recovers_without_rearm():
         sim.advance(2_000_000_000)
         after = sim.observe()["left_arm"].pose.position[1]
         assert after > before + 0.005
+
+
+def _single_arm_workspace_safety(maximum_x: float):
+    safety = _escape_safety()
+    bounds = dict(safety.tcp_bounds_m)
+    left = bounds["left_arm"]
+    bounds["left_arm"] = replace(
+        left, maximum=(maximum_x, left.maximum[1], left.maximum[2])
+    )
+    return replace(safety, tcp_bounds_m=bounds)
+
+
+def _install_left_tcp_x(sim, x: float) -> None:
+    pose = sim.observe()["left_arm"].pose
+    target = Pose((x, pose.position[1], pose.position[2]), pose.quaternion_xyzw)
+    binding = sim._arms["left_arm"]
+    assert solve_xarm_tcp_ik(sim.model, sim.data, sim._ik, binding, target)
+    sim.data.qpos[binding.qpos] = sim._ik.qpos[binding.qpos]
+    _hold_current_state(sim)
+
+
+def test_fault_injected_workspace_penetration_allows_non_worsening_retreat():
+    with prepared_mujoco_backend(
+        dual_xarm7_arms(gripper=XARM7_GRIPPER),
+        XARM7_ASSETS,
+        batch_safety_config=_single_arm_workspace_safety(0.60),
+    ) as sim:
+        _install_left_tcp_x(sim, 0.615)
+        start = sim.observe()["left_arm"].pose
+        assert start.position[0] > 0.60
+        target = Pose(
+            (start.position[0] - 0.0005, start.position[1], start.position[2]),
+            start.quaternion_xyzw,
+        )
+        assert target.position[0] > 0.60
+
+        batch = sim.send_batch((ArmCommand("left_arm", target, 1),))
+
+        result = batch.results[0]
+        assert result.outcome == "accepted"
+        assert result.send_result is not None
+        assert result.send_result.accepted_target is not None
+        escape = _prediction(result)["arms"]["left_arm"]["tcp_bounds"][
+            "workspace_escape"
+        ]
+        assert escape["kind"] == "non_worsening"
+        assert escape["allowed"]
+        assert escape["reduction_m"] > 0.0
+        sim.advance(250_000_000)
+        assert sim.observe()["left_arm"].pose.position[0] < start.position[0]
+
+
+def test_fault_injected_workspace_penetration_still_rejects_deeper_motion():
+    with prepared_mujoco_backend(
+        dual_xarm7_arms(gripper=XARM7_GRIPPER),
+        XARM7_ASSETS,
+        batch_safety_config=_single_arm_workspace_safety(0.60),
+    ) as sim:
+        _install_left_tcp_x(sim, 0.615)
+        start = sim.observe()["left_arm"].pose
+        deeper = Pose(
+            (start.position[0] + 0.0005, start.position[1], start.position[2]),
+            start.quaternion_xyzw,
+        )
+
+        batch = sim.send_batch((ArmCommand("left_arm", deeper, 1),))
+
+        result = batch.results[0]
+        assert result.outcome == "rejected"
+        assert result.reason == "tcp_outside_workspace_bounds"
+        assert result.send_result is not None
+        assert result.send_result.accepted_target is None
+        escape = _prediction(result)["arms"]["left_arm"]["tcp_bounds"][
+            "workspace_escape"
+        ]
+        assert not escape["allowed"]
+
+
+def test_workspace_escape_rejects_transiently_worsening_joint_path():
+    with prepared_mujoco_backend(
+        dual_xarm7_arms(gripper=XARM7_GRIPPER),
+        XARM7_ASSETS,
+        batch_safety_config=_single_arm_workspace_safety(0.60),
+    ) as sim:
+        _install_left_tcp_x(sim, 0.615)
+        start = sim.observe()["left_arm"].pose
+        target = Pose(
+            (
+                start.position[0] - 0.0002,
+                start.position[1] + 0.08000000002231167,
+                start.position[2] + 0.07999999998643625,
+            ),
+            start.quaternion_xyzw,
+        )
+
+        batch = sim.send_batch((ArmCommand("left_arm", target, 1),))
+
+        result = batch.results[0]
+        assert result.outcome == "rejected"
+        assert result.reason == "tcp_outside_workspace_bounds"
+        escape = _prediction(result)["arms"]["left_arm"]["tcp_bounds"][
+            "workspace_escape"
+        ]
+        assert not escape["allowed"]
+        assert escape["path"]["status"] == "violation"
+        assert escape["path"]["configuration_checks"] == 3
+        assert escape["path"]["interval_evaluations"] == 2
+
+
+def test_workspace_escape_to_inside_target_is_truncated_before_transient_worsening():
+    with prepared_mujoco_backend(
+        dual_xarm7_arms(gripper=XARM7_GRIPPER),
+        XARM7_ASSETS,
+        batch_safety_config=_single_arm_workspace_safety(0.60),
+    ) as sim:
+        _install_left_tcp_x(sim, 0.615)
+        start = sim.observe()["left_arm"].pose
+        target = Pose(
+            (0.599, start.position[1] + 0.08, start.position[2] + 0.08),
+            start.quaternion_xyzw,
+        )
+        assert target.position[0] < 0.60
+
+        batch = sim.send_batch((ArmCommand("left_arm", target, 1),))
+
+        result = batch.results[0]
+        assert result.outcome == "accepted"
+        prediction = _prediction(result)
+        scaling = prediction["motion_scaling"]
+        assert scaling["original_reason"] == "tcp_outside_workspace_bounds"
+        assert 0.0 < float(scaling["fraction"]) < 1.0
+        assert result.send_result is not None
+        assert result.send_result.accepted_target is not None
+        assert result.send_result.accepted_target.position != target.position
+        escape = prediction["arms"]["left_arm"]["tcp_bounds"]["workspace_escape"]
+        assert escape["allowed"]
+        assert escape["path"]["status"] == "clear"
+
+
+def test_non_worsening_lateral_workspace_escape_remains_accepted():
+    with prepared_mujoco_backend(
+        dual_xarm7_arms(gripper=XARM7_GRIPPER),
+        XARM7_ASSETS,
+        batch_safety_config=_single_arm_workspace_safety(0.60),
+    ) as sim:
+        _install_left_tcp_x(sim, 0.615)
+        start = sim.observe()["left_arm"].pose
+        target = Pose(
+            (0.595, start.position[1] + 0.04, start.position[2] + 0.04),
+            start.quaternion_xyzw,
+        )
+
+        batch = sim.send_batch((ArmCommand("left_arm", target, 1),))
+
+        result = batch.results[0]
+        assert result.outcome == "accepted"
+        escape = _prediction(result)["arms"]["left_arm"]["tcp_bounds"][
+            "workspace_escape"
+        ]
+        assert escape["allowed"]
+        assert escape["path"]["status"] == "clear"
+        assert escape["path"]["configuration_checks"] == 13
+        assert escape["path"]["interval_evaluations"] == 23
+        batch_evidence = _prediction(result)["batch"]
+        assert batch_evidence["session_workspace_path_endpoint_fk_evaluations"] == 13
+        assert batch_evidence["session_workspace_path_interval_evaluations"] == 23
+
+
+def test_workspace_path_uncertainty_is_fail_closed(monkeypatch):
+    from body_integration_toolkit.backends import xarm_model
+    from body_integration_toolkit.backends.xarm_model import (
+        XArmBatchCertificationSession,
+    )
+
+    monkeypatch.setattr(xarm_model, "_WORKSPACE_PATH_ACCELERATION_MARGIN", 1e12)
+    with prepared_mujoco_backend(
+        dual_xarm7_arms(gripper=XARM7_GRIPPER),
+        XARM7_ASSETS,
+        batch_safety_config=_single_arm_workspace_safety(0.60),
+    ) as sim:
+        _install_left_tcp_x(sim, 0.615)
+        start = sim.observe()["left_arm"].pose
+        target = Pose(
+            (start.position[0] - 0.0005, start.position[1], start.position[2]),
+            start.quaternion_xyzw,
+        )
+        session = XArmBatchCertificationSession(
+            cast(XArmMirrorModel, sim._safety_mirror),
+            {"left_arm": target},
+            _single_arm_workspace_safety(0.60),
+        )
+
+        inspection = session.inspect_prefix(1.0)
+
+    assert inspection.status == "reject"
+    assert inspection.reason == "tcp_outside_workspace_bounds"
+    tcp_evidence = cast(dict, inspection.arms["left_arm"].evidence["tcp_bounds"])
+    escape = cast(dict, tcp_evidence["workspace_escape"])
+    assert not escape["allowed"]
+    assert escape["path"]["status"] == "uncertain"
+    assert escape["path"]["max_depth_reached"] == 8
