@@ -62,6 +62,8 @@
 | `max_measurement_age_ns` | `2 * period_ns` | 10ms周期の例では20ms．同期例では年齢0であり，遅延注入だけを検出できる |
 | `max_position_error_m` | `0.030` | 既存正常ログの最大11.662mmに対して余裕があり，従来の57mm静止再現では確実に保持する |
 | `max_orientation_error_rad` | `0.100` | 双腕合成例の最大約1.384°とキーボード正常例の最大約0.117°を通し，回転ジッタ例の約52mradも誤判定しない |
+| `admittance_position_error_m` | `0.015` | 外側reach/IK境界またはTCP workspace境界のevidenceがある間だけ，位置目標を実測TCP中心のこの半径へ制限する |
+| `admittance_exit_position_error_m` | `0.005` | 実測追従誤差がこの値以下の受理が100ms連続したとき，境界admittanceを解除する |
 
 これらは実機安全値ではない．実験では次のように変更できる．
 
@@ -70,7 +72,11 @@ tracking:
   max_measurement_age_ns: 40000000
   max_position_error_m: 0.030
   max_orientation_error_rad: 0.100
+  admittance_position_error_m: 0.015
+  admittance_exit_position_error_m: 0.005
 ```
+
+境界admittanceは `previous_target` 制御の位置だけを調整し，姿勢は変えない．collision由来のscalingだけでは有効化せず，collision-only scalingだけが続く受理はexit hysteresisを妨げない．原因不明のscalingでは新たに有効化しないが，既にactiveな間はexit hysteresisを保守的に妨げる．backend certificationも置き換えない．進行監視は，操作者が境界から離れる方向へ入力しているとき，または入力停止後に残った実指令が後退方向へ実測進行を必要とするときに限定する．複数軸のcorner violationでは，少なくとも1つのviolated axisで内向き成分があり，かつどのviolated axisにも外向き成分がない場合だけを後退と見なす．入力中は操作者入力方向，入力停止後は残っている実指令方向をこのconeへ適用する．非violated axisへのlateral成分はこの判定に使わない．外向き入力を，実測TCP中心へのprojectionだけで後退扱いしない．監視対象の実指令へ$10\,\mu\mathrm{m}$/tick以上の実測進行が200msない場合は `tracking_progress_error` で保持する．既に目標へ到達している場合は進行を要求しない．外向きの境界飽和そのものと，完全な腕凍結はこの監視だけでは区別しない．
 
 閾値超過，欠測，古さ，別時計を検出すると，融合器へも同じ理由でHOLDを掛け，バックエンドには腕別の保持を指示する．操作者または試行イベントによる再準備では，まず実測が新鮮であることを確認する．確認できた場合だけ制御器をリセットし，その時点の実測を基準にしたゼロ増分のbaseline指令を発行する．停止中に入力が動いていても，その差分を追いかけて再生しない．
 

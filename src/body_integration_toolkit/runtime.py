@@ -34,6 +34,7 @@ from .contracts import (
 )
 from .controllers.base import Controller
 from .controllers.operation_feel import OperationFeelConfig, OperationFeelShaper
+from .controllers.tracking_admittance import TrackingAdmittance
 from .controllers.weighted_fusion import Decision, Sample, WeightedFusion
 from .provenance import DataflowCapture, controller_identity, make_manifest
 from .recording import SessionError, SessionWriter
@@ -44,6 +45,10 @@ from .trials import (
     episode_summary,
     session_end_record,
 )
+
+
+_TRACKING_ADMITTANCE_EXIT_HOLD_NS = 100_000_000
+_TRACKING_ADMITTANCE_PROGRESS_TIMEOUT_NS = 200_000_000
 
 
 class ControlExecutionError(RuntimeError):
@@ -660,6 +665,16 @@ class ControlEpisode:
         self._operation_feel = OperationFeelShaper(
             OperationFeelConfig.from_mapping(ex.config.get("operation_feel", {}))
         )
+        self._tracking_admittance = TrackingAdmittance(
+            position_error_m=self._tracking["admittance_position_error_m"],
+            exit_position_error_m=self._tracking["admittance_exit_position_error_m"],
+            exit_hold_ticks=max(
+                1, round(_TRACKING_ADMITTANCE_EXIT_HOLD_NS / self._period)
+            ),
+            progress_timeout_ticks=max(
+                1, round(_TRACKING_ADMITTANCE_PROGRESS_TIMEOUT_NS / self._period)
+            ),
+        )
         self._hand_models = {
             arm.id: arm.gripper for arm in ex.body.arms if arm.gripper is not None
         }
@@ -735,6 +750,7 @@ class ControlEpisode:
     def _rearm(self, body: BodyBackend, arm: str) -> None:
         body.prepare((arm,))
         self.controllers[arm].reset()
+        self._tracking_admittance.reset(arm)
         self._target_states[arm] = "RUNNING"
         self._hold_reasons.pop(arm, None)
         self._accepted_targets.pop(arm, None)
@@ -897,12 +913,20 @@ class ControlEpisode:
             state,
             self._tracking,
         )
+        progress_timeout = False
         if fault is None:
             reason = ""
             if not measurement["fresh"]:
                 reason = measurement["reason"]
             else:
                 reason = _tracking_violation(tracking)
+                if (
+                    not reason
+                    and state is not None
+                    and self._tracking_admittance.observe_measurement(arm, state.pose)
+                ):
+                    reason = "tracking_progress_error"
+                    progress_timeout = True
             if reason:
                 hold_fault = self._mark_hold(body, arm, reason, deferred=deferred_holds)
                 if hold_fault is not None:
@@ -953,6 +977,10 @@ class ControlEpisode:
             "after": None,
             "after_time_ns": None,
         }
+        if progress_timeout:
+            evidence = self._tracking_admittance.progress_evidence(arm)
+            if evidence is not None:
+                target["tracking_admittance"] = evidence
         return target, fault, candidate
 
     @staticmethod
@@ -1025,6 +1053,7 @@ class ControlEpisode:
         host_send_intervals: dict[str, list[int]],
         mapped: dict,
         hands_before: dict,
+        measured_before: dict[str, BodyState],
     ) -> tuple[bool, dict | None]:
         fault: dict | None = None
         invalid = next(
@@ -1096,6 +1125,7 @@ class ControlEpisode:
 
         shaped_targets: dict[str, Pose] = {}
         shaped_evidence: dict[str, dict[str, Any]] = {}
+        admittance_evidence: dict[str, dict[str, Any]] = {}
         for arm, _controller, decision in runnable:
             try:
                 assert decision.limited_target is not None
@@ -1106,19 +1136,32 @@ class ControlEpisode:
                     time_ns=decision.time_ns,
                     period_ns=self._period,
                 )
+                measured_state = measured_before.get(arm)
+                measured_pose = (
+                    measured_state.pose
+                    if decision.mode == "previous_target" and measured_state is not None
+                    else None
+                )
+                admitted = self._tracking_admittance.shape(
+                    arm, shaped.target, measured_pose, reference=decision.reference
+                )
             except BaseException as exc:  # noqa: BLE001
                 fault = self._declare_fault(
                     body, _fault("operation_feel", exc, frame, arm), fault
                 )
                 break
-            shaped_targets[arm] = shaped.target
+            shaped_targets[arm] = admitted.target
             if shaped.evidence is not None:
                 shaped_evidence[arm] = shaped.evidence
+            if admitted.evidence is not None:
+                admittance_evidence[arm] = admitted.evidence
         if fault is not None:
             self._abandon_candidates(frame, targets, runnable, "control_fault")
             return False, fault
         for arm, evidence in shaped_evidence.items():
             targets[arm]["operation_feel"] = evidence
+        for arm, evidence in admittance_evidence.items():
+            targets[arm]["tracking_admittance"] = evidence
 
         fault = self._note_batch_hand_motion(frame, body, mapped, hands_before, fault)
         if fault is not None:
@@ -1191,6 +1234,7 @@ class ControlEpisode:
             sent = result.send_result
             accepted = sent.accepted_target if sent is not None else None
             reason = result.reason or (sent.reason if sent is not None else "")
+            result_evidence = sent.evidence if sent is not None else {}
             self._operation_feel.observe_result(
                 arm,
                 reference=decision.reference,
@@ -1198,8 +1242,19 @@ class ControlEpisode:
                 accepted_target=accepted if result.outcome == "accepted" else None,
                 outcome=result.outcome,
                 reason=reason,
-                evidence=sent.evidence if sent is not None else {},
+                evidence=result_evidence,
                 command_id=command.command_id,
+            )
+            self._tracking_admittance.observe_result(
+                arm,
+                outcome=result.outcome,
+                reason=reason,
+                evidence=result_evidence,
+                measured_position_error_m=targets[arm]["tracking"].get(
+                    "position_error_m"
+                ),
+                reference=decision.reference,
+                input_target=decision.limited_target,
             )
             controller.acknowledge(
                 command.command_id,
@@ -1664,6 +1719,7 @@ class ControlEpisode:
                 host_send_intervals,
                 mapped,
                 hands_before,
+                before,
             )
             if not write_authorized and fault is None:
                 hand_block_reason = next(

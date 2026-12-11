@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+- 固定Lite 6首とZED Miniの見下ろし角を58°へ更新し，首姿勢，flatten済みvisual，光学中心，YAMLを `scripts/generate_fixed_neck.py` から一括生成するようにした．身体組立て時に生成assetと設定の不一致を拒否する．
+
+- 外側reach/IK境界やTCP workspace境界で反転操作したとき，`previous_target` の位置目標を実測TCP中心の既定15 mm半径へ制限する境界admittanceを追加した．自由空間の積分応答は変えず，collision由来のscalingだけでは有効化しない．意図した後退指令または残っている後退方向の実指令に実測進行がない場合は `tracking_progress_error` で保持する．
+
+- 実測TCPがworkspace boundsの外側にあるとき，endpointが外側に残る退避でも，全軸の違反量を増やさずEuclidean outside distanceを厳密に減らし，かつ関節直線prefixの経路全体で軸別violationを悪化しない場合は送信前認証で受理する．endpointが範囲内へ戻る退避にも同じ経路検査を行う．collision，sweep，IKの認証は従来どおり必須である．
+
 - 双腕xArmの送信前に，腕別TCP可動範囲と，関節移動中の腕同士・固定フレームとの間隔を一括検査する．実機用SDKではガードが必須になった．
 
 - 標準の融合・指令周期を100 Hz（10 ms）に変更した．同梱デモの試行時間と毎秒の移動上限を維持し，旧記録の再生用に20 ms・40 ms条件を残した．

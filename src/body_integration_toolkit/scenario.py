@@ -58,6 +58,8 @@ def tracking_settings(config: dict) -> dict:
         "max_measurement_age_ns",
         "max_position_error_m",
         "max_orientation_error_rad",
+        "admittance_position_error_m",
+        "admittance_exit_position_error_m",
     }
     if extra := raw.keys() - keys:
         raise ValueError(f"Unknown tracking settings: {sorted(extra)}")
@@ -69,9 +71,32 @@ def tracking_settings(config: dict) -> dict:
         "max_position_error_m": raw.get("max_position_error_m", 0.030),
         "max_orientation_error_rad": raw.get("max_orientation_error_rad", 0.100),
     }
-    for field in ("max_position_error_m", "max_orientation_error_rad"):
+    values["admittance_position_error_m"] = raw.get(
+        "admittance_position_error_m", 0.5 * values["max_position_error_m"]
+    )
+    values["admittance_exit_position_error_m"] = raw.get(
+        "admittance_exit_position_error_m",
+        min(0.005, 0.5 * values["admittance_position_error_m"]),
+    )
+    for field in (
+        "max_position_error_m",
+        "max_orientation_error_rad",
+        "admittance_position_error_m",
+        "admittance_exit_position_error_m",
+    ):
         if not isfinite(values[field]) or values[field] <= 0:
             raise ValueError(f"{field} must be finite and positive")
+    if (
+        values["admittance_exit_position_error_m"]
+        >= values["admittance_position_error_m"]
+    ):
+        raise ValueError(
+            "admittance_exit_position_error_m must be below admittance_position_error_m"
+        )
+    if values["admittance_position_error_m"] >= values["max_position_error_m"]:
+        raise ValueError(
+            "admittance_position_error_m must be below max_position_error_m"
+        )
     return values
 
 

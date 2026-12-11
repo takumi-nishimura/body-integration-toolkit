@@ -277,6 +277,11 @@ def test_stalled_arm_hold_reprepares_from_measurement_and_resumes_at_zero(
     assert held and min(held) < 12
     assert any("tracking_position_error" in t["decision"]["reason"] for t in left)
     assert all(
+        "tracking_admittance" not in t
+        for t in left[: min(held)]
+        if t["command_result"]["outcome"] == "accepted"
+    )
+    assert all(
         t["command_result"]["outcome"] == "not_sent" for t in left[min(held) : 12]
     )
     assert all(
@@ -289,6 +294,67 @@ def test_stalled_arm_hold_reprepares_from_measurement_and_resumes_at_zero(
     assert baseline["command_result"]["outcome"] == "accepted"
     assert baseline["command"]["accepted_target"] == baseline["observed"]["pose"]
     assert left[13]["command_result"]["outcome"] == "accepted"
+
+
+def test_boundary_admittance_still_holds_a_frozen_arm_without_progress(
+    monkeypatch, tmp_path
+):
+    class BoundaryFrozenArmMock(FrozenArmMock):
+        def send(self, target_id: str, target: Pose) -> SendResult:
+            sent = super().send(target_id, target)
+            if target_id == self.frozen and sent.accepted_target is not None:
+                sent = replace(
+                    sent,
+                    evidence={
+                        "batch_inspection": {
+                            "motion_scaling": {
+                                "original_reason": "tcp_outside_workspace_bounds",
+                                "fraction": 0.5,
+                            },
+                            "arms": {
+                                "left_arm": {
+                                    "tcp_bounds": {
+                                        "inside": False,
+                                        "violations": [
+                                            {"axis": "x", "limit": "maximum"}
+                                        ],
+                                        "workspace_escape": {"allowed": True},
+                                    }
+                                }
+                            },
+                        }
+                    },
+                )
+            return sent
+
+    ex = short_experiment(ticks=40)
+    ex.input_profiles["A"]["translation_m"][0] = -abs(
+        ex.input_profiles["A"]["translation_m"][0]
+    )
+    ex.input_profiles["A"]["rotation_vector_rad"] = [0, 0, 0]
+    ex.config["operation_feel"] = {"enabled": False}
+    ex.validate()
+    backend = BoundaryFrozenArmMock(ex.body.arms, "left_arm")
+    run_with_backend(monkeypatch, tmp_path, ex, backend)
+
+    _, records = read_session(tmp_path / "session")
+    ticks = [r for r in records if r["type"] == "tick"]
+    left = [r["targets"]["left_arm"] for r in ticks]
+    held = [i for i, t in enumerate(left) if t["decision"]["status"] == "HOLD"]
+
+    assert held
+    first_hold = min(held)
+    assert first_hold < 30
+    assert left[first_hold]["lifecycle"]["hold_reason"] == "tracking_progress_error"
+    assert left[first_hold]["tracking_admittance"]["progress_timeout"]
+    assert any(
+        (target.get("tracking_admittance") or {}).get("applied")
+        for target in left[:first_hold]
+    )
+    assert all(
+        (target["tracking"].get("after_position_error_m") or 0.0) < 0.030
+        for target in left[: first_hold + 1]
+    )
 
 
 def test_stale_or_unknown_state_clock_is_never_used_as_a_current_measurement(
