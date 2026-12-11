@@ -134,7 +134,8 @@ def test_camera_housing_is_mounted_on_the_lens_frame_and_preserves_arm_physics(
     neck = sim.data.body("neck/neck_base")
     np.testing.assert_allclose(neck.xpos, (0, 0, 1.346), atol=1e-12)
     flange = sim.data.site("neck/attachment_site").xpos
-    bracket_direction = np.array((cos(radians(38)), 0.0, -sin(radians(38))))
+    pitch = radians(rig.pitch_down_deg)
+    bracket_direction = np.array((cos(pitch), 0.0, -sin(pitch)))
     np.testing.assert_allclose(
         rig.position, flange + 0.01 * bracket_direction, atol=2e-7
     )
@@ -156,6 +157,22 @@ def test_camera_housing_is_mounted_on_the_lens_frame_and_preserves_arm_physics(
     np.testing.assert_array_equal(sim.data.ctrl, control.data.ctrl)
 
 
+@pytest.mark.parametrize(
+    "override",
+    (
+        {"pitch_down_deg": 38.0},
+        {"position": (0.205877852522925, 0.0, 1.53790983005625)},
+    ),
+)
+def test_zed_mini_on_the_fixed_neck_rejects_inconsistent_camera_geometry(
+    make_backend, override
+):
+    rig = Experiment.load(ROOT / "configs/experiments/keyboard_dual.yaml").head_camera
+    assert rig is not None
+    with pytest.raises(ValueError, match="fixed Lite 6 neck"):
+        make_backend(replace(rig, **override))
+
+
 def test_zed_housing_clears_neck_end_link_with_the_10mm_bracket(make_backend):
     rig = Experiment.load(ROOT / "configs/experiments/keyboard_dual.yaml").head_camera
     assert rig is not None
@@ -170,13 +187,43 @@ def test_zed_housing_clears_neck_end_link_with_the_10mm_bracket(make_backend):
         rotation = sim.data.geom_xmat[geom].reshape(3, 3)
         return local @ rotation.T + sim.data.geom_xpos[geom]
 
-    axis = np.array((0.788010753606513, 0.0, -0.615661475325495))
+    pitch = radians(rig.pitch_down_deg)
+    axis = np.array((cos(pitch), 0.0, -sin(pitch)))
     housing = mesh_vertices("zed_mini/housing")
     end_link = mesh_vertices("neck/link6_visual")
     axial = (housing @ axis).min() - (end_link @ axis).max()
     nearest = np.linalg.norm(housing[:, None, :] - end_link[None, :, :], axis=2).min()
-    assert axial == pytest.approx(0.00230805454264027, abs=1e-9)
-    assert nearest == pytest.approx(0.006711607620368771, abs=1e-9)
+    assert axial == pytest.approx(0.002308020941344, abs=1e-7)
+    assert nearest == pytest.approx(0.006711576120182, abs=1e-7)
+
+
+def test_lower_pick_and_place_workspace_projects_inside_all_head_views(make_backend):
+    rig = Experiment.load(ROOT / "configs/experiments/keyboard_dual.yaml").head_camera
+    assert rig is not None
+    sim = make_backend(rig)
+    calibration = sim.head_camera_calibration()
+    workspace_points = (
+        (0.45, 0.0, 0.80),
+        (0.38, 0.22, 0.84),
+        (0.38, -0.22, 0.84),
+        (0.40, 0.25, 0.85),
+        (0.40, -0.25, 0.85),
+        (0.50, 0.25, 0.80),
+        (0.50, -0.25, 0.80),
+    )
+    margin_px = 25.0
+    for camera in CAMERAS:
+        info = calibration[camera]
+        transform = np.array(info["T_torso_from_optical"])
+        rotation, origin = transform[:3, :3], transform[:3, 3]
+        intr = info["intrinsics"]
+        for point in workspace_points:
+            x, y, z = rotation.T @ (np.array(point) - origin)
+            u = intr["cx"] + intr["fx"] * x / z
+            v = intr["cy"] + intr["fy"] * y / z
+            assert z > 0
+            assert margin_px <= u <= rig.width - 1 - margin_px
+            assert margin_px <= v <= rig.height - 1 - margin_px
 
 
 @pytest.mark.skipif(

@@ -17,6 +17,7 @@ from typing import Any, cast
 
 import mujoco
 import numpy as np
+import xml.etree.ElementTree as ET
 from scipy.spatial import ConvexHull, QhullError
 
 from .mujoco_quaternion import quaternion_xyzw_from_matrix
@@ -37,14 +38,6 @@ XARM_POSITION_TOL_M = 2e-5
 XARM_ANGLE_TOL_RAD = 1e-4
 # Camera offsets along torso +Y, expressed as fractions of the stereo baseline.
 HEAD_CAMERA_OFFSETS = {"head_left": 0.5, "head_right": -0.5, "head_center": 0.0}
-LITE6_NECK_JOINTS = (
-    0.0,
-    0.090540047659422,
-    0.301090754123565,
-    0.0,
-    -0.697024747218648,
-    0.0,
-)
 XARM_GRIPPER_ENVELOPE_SAMPLES = 33
 # Operational per-geom allowance used by bounded_at_snapshot. Two interacting
 # gripper geoms can therefore move the certified wall outward by at most 1.5 mm
@@ -126,19 +119,41 @@ def _add_head_cameras(
     visual.offheight = max(visual.offheight, rig.height)
 
 
+def _neck_numeric_metadata(xml: Path, name: str) -> tuple[float, ...]:
+    """Read generated numeric coupling metadata from the fixed-neck asset."""
+    node = ET.parse(xml).getroot().find(f"custom/numeric[@name='{name}']")
+    if node is None or not node.get("data"):
+        raise ValueError(f"{xml}: missing generated fixed-neck metadata {name!r}")
+    return tuple(float(value) for value in node.get("data", "").split())
+
+
 def _add_camera_mounts(
-    scene: mj.MjSpec, mounts: Sequence[CameraMount], assets: BodyAssets
+    scene: mj.MjSpec,
+    mounts: Sequence[CameraMount],
+    assets: BodyAssets,
+    head_rig: HeadCameraRig | None,
 ) -> None:
     for part in mounts:
         if part.model_ref != "lite6":
             raise ValueError(f"Unsupported fixed camera mount model: {part.model_ref}")
-        if not np.allclose(part.initial_joints, LITE6_NECK_JOINTS, rtol=0, atol=1e-12):
-            raise ValueError(
-                f"{part.id}: the static Lite 6 neck only implements the camera-mount pose"
-            )
         model = assets.camera_mounts.get(part.model_ref)
         if model is None:
             raise ValueError(f"Unresolved fixed camera mount model: {part.model_ref}")
+        expected_joints = _neck_numeric_metadata(model.xml, "joints")
+        if not np.allclose(part.initial_joints, expected_joints, rtol=0, atol=1e-12):
+            raise ValueError(
+                f"{part.id}: initial joints do not match the generated Lite 6 neck asset"
+            )
+        if head_rig is not None and head_rig.housing == "zed_mini":
+            (pitch,) = _neck_numeric_metadata(model.xml, "pitch_down_deg")
+            position = _neck_numeric_metadata(model.xml, "camera_position")
+            if not np.allclose(
+                head_rig.pitch_down_deg, pitch, rtol=0, atol=1e-12
+            ) or not np.allclose(head_rig.position, position, rtol=0, atol=1e-9):
+                raise ValueError(
+                    "The ZED Mini pitch and optical midpoint must match the fixed Lite 6 "
+                    "neck; run scripts/generate_fixed_neck.py after changing the angle"
+                )
         frame = scene.worldbody.add_frame(
             name=f"{part.id}/mount", pos=part.mount.position, quat=pose_wxyz(part.mount)
         )
@@ -230,7 +245,7 @@ def assemble_xarm_body(
         _add_head_cameras(
             scene, head_rig, assets.camera_housing, shoulder_height, bool(camera_mounts)
         )
-    _add_camera_mounts(scene, camera_mounts, assets)
+    _add_camera_mounts(scene, camera_mounts, assets, head_rig)
     _add_frame(scene, assets.frame)
     world = scene.worldbody
     # These abstract sites stand in for missing support geometry in frameless bodies.

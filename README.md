@@ -36,7 +36,7 @@ uv run --no-sync body-integration keyboard
 
 一つのセッションで複数試行を収録するには，実験YAMLの `episodes` に開始順で試行を並べる．キーボードでは `N` で現在の試行を終え，準備画面でもう一度 `N` を押して次を始める．身体は前の姿勢を引き継ぎ，操作者の入力基準と融合状態は試行ごとに初期化する．`Esc` でセッションを終了すると，残りの試行には `not_started` が記録される．[複数試行の操作と撮影設定](docs/camera-sessions.md)
 
-双腕の標準構成はZED Miniの公開外形と63 mmの基線を使う．既定のRGBは1視点672×376 pxで，WVGAの代表的な補正後焦点距離367 pxを使った平行ピンホールモデルである．光学的中心はLite 6名義先端へ置き，俯角38°は双腕を見渡すためのシミュレーション設定で，カメラごとの内部・外部パラメータは試行ごとに保存する．筐体はキーボード操作と合成入力の双腕デモで共通である．[取付部の拡大画像](examples/zed_mini_housing.png) · [双腕のカメラ設定](configs/bodies/dual_xarm7.yaml) · [モデルの出典・ライセンス](models/zed_mini/) · [Stereolabsの校正・画角資料](https://support.stereolabs.com/articles/8809264540-what-is-the-camera-focal-length-and-field-of-view)
+双腕の標準構成はZED Miniの公開外形と63 mmの基線を使う．既定のRGBは1視点672×376 pxで，WVGAの代表的な補正後焦点距離367 pxを使った平行ピンホールモデルである．光学的中心はLite 6名義先端へ置き，俯角54°は下方の双腕作業領域を見渡すためのシミュレーション設定で，カメラごとの内部・外部パラメータは試行ごとに保存する．筐体はキーボード操作と合成入力の双腕デモで共通である．[取付部の拡大画像](examples/zed_mini_housing.png) · [双腕のカメラ設定](configs/bodies/dual_xarm7.yaml) · [モデルの出典・ライセンス](models/zed_mini/) · [Stereolabsの校正・画角資料](https://support.stereolabs.com/articles/8809264540-what-is-the-camera-focal-length-and-field-of-view)
 
 保存先は起動時に端末に表示する．出力先を指定し，例えば10制御tickごと（既定の論理周期10 msで10 Hz）に3枚一組を保存するには，次を実行する．毎回新しいディレクトリを指定する．
 

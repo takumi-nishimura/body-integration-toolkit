@@ -5,8 +5,8 @@ physical_configurations:
     head_camera:
       housing: zed_mini
       # Fixed optical midpoint 10 mm forward of the reposed Lite 6 flange; see docs/frame-geometry.md.
-      position: [0.20788010753606515, -0.0000014528397573361, 1.539843385246745]
-      pitch_down_deg: 38.0
+      position: [0.205299192642332, -1.42580329786966e-06, 1.53751951903842]
+      pitch_down_deg: 58
       baseline_m: 0.063
       # Nominal rectified WVGA focal length 367 px at 672 x 376.
       fovy_deg: 54.24863953
@@ -47,4 +47,4 @@ physical_configurations:
         mount:
           position: [0.0, 0.0, 1.346]
           quaternion_xyzw: [0, 0, 0, 1]
-        initial_joints: {joint1: 0, joint2: 0.090540047659422, joint3: 0.301090754123565, joint4: 0, joint5: -0.697024747218648, joint6: 0}
+        initial_joints: {joint1: 0, joint2: 0.0726334804756792, joint3: 0.382975212123224, joint4: 0, joint5: -0.248167871635842, joint6: 0}

@@ -4,6 +4,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from body_integration_toolkit.bodies.fixed_neck_pose import (
+    HEAD_CAMERA_POSITION,
+    PITCH_DOWN_DEG,
+)
+
 mj = pytest.importorskip("mujoco")
 ASSET = Path(__file__).resolve().with_name("visual.xml")
 
@@ -11,10 +16,8 @@ ASSET = Path(__file__).resolve().with_name("visual.xml")
 def test_attached_visual_matches_the_stereo_rig(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     parent = mj.MjSpec()
-    position = np.array(
-        [0.23152043014426052, -0.0000014528397573361, 1.5213735409869802]
-    )
-    pitch = radians(38)
+    position = np.array(HEAD_CAMERA_POSITION)
+    pitch = radians(PITCH_DOWN_DEG)
     frame = parent.worldbody.add_frame(
         pos=position, quat=(cos(pitch / 2), 0, sin(pitch / 2), 0)
     )

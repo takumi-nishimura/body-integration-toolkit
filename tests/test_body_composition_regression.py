@@ -12,8 +12,8 @@ BODIES = ROOT / "configs" / "bodies"
 PHYSICAL_CONFIGURATION = "frame_neck_camera_left_xarm7"
 
 LEGACY_BODY_SHA256 = {
-    "dual_xarm7": "ffc4e131e6ebd2ca1003b54f640726fb0080ff6d8b3ef38c6ab76841a1d2e40f",
-    "left_xarm7": "6f04ef1263c691e64d1d2c95c4e2a5e46a66be7767ae91c3e0bcb405893501c4",
+    "dual_xarm7": "979e507b998560773ec074a2e346b0051eccda407160a2c9444c7b8ad988ca7c",
+    "left_xarm7": "ee14e0f7e5ec8e77c56caca8a7f7f9a3f1a256ecc67707fc1fc4345b18c1ff6d",
     "upright_xarm7": "1dc691d89fbaab816a04fbc6bb68377432155448e39ed2e8a22eb06e40d90e41",
 }
 

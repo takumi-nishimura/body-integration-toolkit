@@ -13,6 +13,8 @@ from math import isclose, isfinite
 from numbers import Integral, Real
 from pathlib import Path
 
+from .fixed_neck_pose import HEAD_CAMERA_POSITION, PITCH_DOWN_DEG
+
 # MuJoCo hides this group by default. The external view enables it for the
 # sensor casing, mounting hardware and control annotations.
 OVERVIEW_GROUP = 5
@@ -26,13 +28,9 @@ class HeadCameraRig:
     The vertical field of view and the output width and height apply to all views.
     """
 
-    position: tuple[float, float, float] = (
-        0.20788010753606515,
-        -0.0000014528397573361,
-        1.539843385246745,
-    )
+    position: tuple[float, float, float] = HEAD_CAMERA_POSITION
     baseline_m: float = 0.064
-    pitch_down_deg: float = 38.0
+    pitch_down_deg: float = PITCH_DOWN_DEG
     fovy_deg: float = 70.0
     width: int = 320
     height: int = 240

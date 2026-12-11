@@ -4,13 +4,17 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from body_integration_toolkit.bodies.fixed_neck_pose import (
+    LITE6_NECK_JOINTS,
+    NECK_FLANGE_BASE_POSITION,
+    PITCH_DOWN_DEG,
+)
+
 mujoco = pytest.importorskip("mujoco")
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "models" / "lite6"
-NECK_JOINTS = np.array(
-    [0.0, 0.090540047659422, 0.301090754123565, 0.0, -0.697024747218648, 0.0]
-)
+NECK_JOINTS = np.array(LITE6_NECK_JOINTS)
 
 
 def test_fixed_neck_visuals_match_the_upstream_camera_mount_pose():
@@ -55,12 +59,26 @@ def test_camera_mount_pose_lowers_the_flange_and_is_parallel_to_the_view():
 
     site = upstream.site("attachment_site").id
     position = data.site_xpos[site]
-    np.testing.assert_allclose(position, (0.2, -0.00000145283975734, 0.2), atol=2e-8)
-    pitch = radians(38)
+    np.testing.assert_allclose(position, NECK_FLANGE_BASE_POSITION, atol=2e-8)
+    pitch = radians(PITCH_DOWN_DEG)
     view_direction = np.array((cos(pitch), 0.0, -sin(pitch)))
     flange_axis = data.site_xmat[site].reshape(3, 3)[:, 2]
     assert float(flange_axis @ view_direction) == pytest.approx(1.0, abs=2e-8)
     assert position[2] + 1.346 == pytest.approx(1.546, abs=2e-8)
+
+
+def test_generated_neck_pose_files_are_current():
+    from body_integration_toolkit.backends.fixed_neck_generator import (
+        BODY_YAML,
+        NECK_XML,
+        POSE_PY,
+        configured_pitch,
+        render_outputs,
+    )
+
+    _, outputs = render_outputs(configured_pitch())
+    for path in (NECK_XML, POSE_PY, BODY_YAML):
+        assert path.read_text(encoding="utf-8") == outputs[path]
 
 
 def test_upstream_lite6_checksum_manifest_is_complete_and_matches():

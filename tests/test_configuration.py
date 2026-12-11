@@ -10,6 +10,10 @@ from body_integration_toolkit.bodies.configuration import (
     load_body_config,
     read_body,
 )
+from body_integration_toolkit.bodies.fixed_neck_pose import (
+    HEAD_CAMERA_POSITION,
+    LITE6_NECK_JOINTS,
+)
 from body_integration_toolkit.contracts import Pose
 from body_integration_toolkit.geometry import compose, inverse
 
@@ -37,14 +41,7 @@ def test_mount_axes_in_torso_frame(name, expected):
 
 
 def test_dual_frame_mounts_and_fixed_neck_match_the_reconstructed_geometry():
-    neck_joints = (
-        0,
-        0.090540047659422,
-        0.301090754123565,
-        0,
-        -0.697024747218648,
-        0,
-    )
+    neck_joints = LITE6_NECK_JOINTS
     for name, count in (("dual_xarm7", 2), ("left_xarm7", 1)):
         body = load_body(BODIES / f"{name}.yaml")
         assert len(body.arms) == count
@@ -58,7 +55,7 @@ def test_dual_frame_mounts_and_fixed_neck_match_the_reconstructed_geometry():
         assert body.head_camera is not None
         np.testing.assert_allclose(
             body.head_camera.position,
-            (0.20788010753606515, -0.0000014528397573361, 1.539843385246745),
+            HEAD_CAMERA_POSITION,
             atol=1e-12,
         )
 
