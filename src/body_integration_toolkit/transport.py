@@ -5,9 +5,14 @@ from __future__ import annotations
 import json
 from hashlib import sha256
 from io import BytesIO
-from typing import Any
+from typing import Any, TypeGuard
 
 import numpy as np
+
+
+def is_field_dict(value: object) -> TypeGuard[dict[str, Any]]:
+    """Narrow a decoded object to named fields without assuming value types."""
+    return isinstance(value, dict) and all(isinstance(key, str) for key in value)
 
 
 def rgb_sha256(rgb: np.ndarray) -> str:

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import Any
 
+from ..transport import is_field_dict
 from ..scenario import Experiment, episode_tick_frames
 
 CONTROL_MESSAGE = "trial_control"
@@ -14,7 +15,7 @@ TRIAL_REQUEST_MESSAGE = "trial_request"
 def is_canonical_replay_trial_source(value: object) -> bool:
     """Return whether trial-control evidence claims one sealed replay source."""
     return (
-        isinstance(value, dict)
+        is_field_dict(value)
         and value.get("kind") == "canonical_replay"
         and isinstance(value.get("source_session_id"), str)
         and bool(value["source_session_id"])

@@ -87,7 +87,7 @@ def test_body_response_validation_replies_to_the_same_tick():
     }
     response = {**request, "ok": True, "error": None, "lifecycle_state": "RUNNING"}
     assert validate_body_response(request, response) is response
-    wrong = dict(response, tick=3)
+    wrong = {**response, "tick": 3}
     with pytest.raises(RemoteBackendError, match="tick"):
         validate_body_response(request, wrong)
 

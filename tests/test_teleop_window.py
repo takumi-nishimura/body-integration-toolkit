@@ -506,9 +506,14 @@ def test_native_window_displays_color_views_and_keeps_physics_read_only(
         font_loads.append(args[0] if args else "<unknown>")
         return real_truetype(*args, **kwargs)
 
+    from types import ModuleType
+
+    GL: ModuleType | None
     gl_wrappers = {}
     try:
-        from OpenGL import GL
+        from OpenGL import GL as gl_module
+
+        GL = gl_module
     except ImportError:
         GL = None
     if GL is not None:

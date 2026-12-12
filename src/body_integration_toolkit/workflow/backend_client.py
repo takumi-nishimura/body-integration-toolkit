@@ -7,6 +7,7 @@ from collections.abc import Callable
 from dataclasses import asdict
 from typing import Any
 
+from ..transport import is_field_dict
 from ..contracts import (
     ArmCommandResult,
     BatchSendResult,
@@ -170,7 +171,7 @@ def validate_capture_references(
         raise _transport_error("capture response camera_frames must be an object")
     validated: dict[str, dict[str, Any]] = {}
     for camera, value in refs.items():
-        if not isinstance(camera, str) or not camera or not isinstance(value, dict):
+        if not isinstance(camera, str) or not camera or not is_field_dict(value):
             raise _transport_error("capture response contains an invalid camera entry")
         ref = value
         capture_id = f"{episode_id}/{tick}"

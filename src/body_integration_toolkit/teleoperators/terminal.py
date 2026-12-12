@@ -258,7 +258,9 @@ class ParticipantTerminalRuntime:
                 else "participant_keyboard_terminal"
             ),
             "input_origin": (
-                dict(self._script_identity) if scripted else dict(self._human_origin)
+                dict(self._script_identity)
+                if self._script_identity is not None
+                else dict(self._human_origin)
             ),
             "source_epoch": self.source_epoch,
             "sequence": sequence,

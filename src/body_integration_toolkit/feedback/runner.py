@@ -101,7 +101,7 @@ def parse_feedback_args(
     participant = (
         args.participant_option
         or args.participant
-        or environ.get("BIT_FEEDBACK_PARTICIPANT")
+        or environ.get("BIT_FEEDBACK_PARTICIPANT", "")
     )
     if not participant:
         parser.error(

@@ -157,7 +157,11 @@ def validate_record_receipt(
             f"record receipt sealing mismatch for {sequence}: "
             f"sealed={receipt.get('sealed')!r}"
         )
-    if terminal and receipt.get("session_status") != record.get("session_status"):
+    if (
+        record is not None
+        and terminal
+        and receipt.get("session_status") != record.get("session_status")
+    ):
         raise SessionError(
             f"record receipt session status mismatch for {sequence}: "
             f"expected {record.get('session_status')!r}, "

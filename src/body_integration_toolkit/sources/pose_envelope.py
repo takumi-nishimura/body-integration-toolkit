@@ -399,20 +399,21 @@ class ParticipantPoseAssembler:
             available_time, available_evidence = self._mapper.map(
                 sample.available_time_ns
             )
+            receive: dict[str, Any] = {
+                "available_clock_id": self.session_clock_id,
+                "receive_time_ns": sample.source_time_ns,
+                "receive_clock_id": self.receive_clock_id,
+                "clock_mapping_ref": self._mapper.mapping_ref,
+                "arrival_time_mapping": evidence,
+            }
             timing = {
                 "session_time_ns": source_time,
                 "available_time_ns": max(source_time, available_time),
-                "receive": {
-                    "available_clock_id": self.session_clock_id,
-                    "receive_time_ns": sample.source_time_ns,
-                    "receive_clock_id": self.receive_clock_id,
-                    "clock_mapping_ref": self._mapper.mapping_ref,
-                    "arrival_time_mapping": evidence,
-                },
+                "receive": receive,
             }
             if sample.available_time_ns != sample.source_time_ns:
-                timing["receive"]["available_host_ns"] = sample.available_time_ns
-                timing["receive"]["available_time_mapping"] = available_evidence
+                receive["available_host_ns"] = sample.available_time_ns
+                receive["available_time_mapping"] = available_evidence
         else:
             raise ValueError(
                 f"Sample clock {sample.clock_id!r} is neither the session clock "

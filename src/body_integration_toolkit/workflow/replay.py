@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..transport import is_field_dict
 from ..provenance import (
     DataflowCapture,
     workflow_node_content_digests,
@@ -610,7 +611,7 @@ class CanonicalReplayEvidenceTracker:
                     self._input_issues.append(message)
 
     def _classify_input_stream(self, stream: object) -> tuple[str, set[str], list[str]]:
-        if not isinstance(stream, dict):
+        if not is_field_dict(stream):
             return "inconsistent", set(), ["stream evidence is not an object"]
         origin = stream.get("input_origin")
         recorded = stream.get("recorded_input")
@@ -816,7 +817,7 @@ def _sha256_file(path: Path) -> str:
 
 
 def _endpoint_node(value: object) -> str:
-    if isinstance(value, dict):
+    if is_field_dict(value):
         value = value.get("source")
     if not isinstance(value, str):
         return ""

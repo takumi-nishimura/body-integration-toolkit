@@ -9,7 +9,7 @@ from typing import Any, cast
 from urllib.parse import quote
 
 from .contracts import Pose
-from .transport import rgb_sha256, viewport_rgb
+from .transport import is_field_dict, rgb_sha256, viewport_rgb
 
 _INPUT_TYPE = "participant_input"
 _ACK_TYPE = "presentation_ack"
@@ -561,7 +561,7 @@ class PresentationTracker:
 
     @staticmethod
     def _proof_matches(probe: object, pending: dict) -> bool:
-        if not isinstance(probe, dict):
+        if not is_field_dict(probe):
             return False
         if probe.get("method") != "glfw_framebuffer_rgb_readback_before_swap":
             return False

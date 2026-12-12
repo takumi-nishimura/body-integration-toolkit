@@ -13,6 +13,7 @@ from dataclasses import asdict, dataclass, field
 from math import isfinite
 from typing import Any, Protocol, runtime_checkable
 
+from ..transport import is_field_dict
 from .base import HOST_MONOTONIC_CLOCK, FeedbackError
 
 HAPTIC_STIMULUS_MESSAGE = "haptic_stimulus"
@@ -73,7 +74,7 @@ def _validated_extension_values(kind: str, values: dict[str, Any]) -> dict[str, 
 
 
 def _validated_values(kind: str, values: object) -> dict[str, Any]:
-    if not isinstance(values, dict):
+    if not is_field_dict(values):
         raise ValueError(
             f"{kind} values must be a mapping of named fields, not a bare scalar"
         )
