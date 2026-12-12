@@ -677,3 +677,46 @@ def test_native_window_displays_color_views_and_keeps_physics_read_only(
     finally:
         window.close()
         window.close()
+
+
+@pytest.mark.skipif(
+    os.environ.get("XARM7_TELEOP_WINDOW_TEST") != "1", reason="opt-in desktop window"
+)
+def test_async_rgb_freezes_before_command_while_display_is_blocked(
+    backend, monkeypatch
+):
+    from threading import Event
+
+    names = ("head_left", "head_right", "head_center")
+    with closing(teleop.TeleopWindow(backend)) as window:
+        expected = {}
+        with mj.Renderer(backend.model, 240, 320) as reference:
+            for name in names:
+                reference.update_scene(backend.data, camera=name)
+                expected[name] = reference.render()
+        entered, release = Event(), Event()
+        display = teleop.TeleopWindow._draw
+
+        def blocked(frame, *args):
+            entered.set()
+            assert release.wait(5)
+            display(frame, *args)
+
+        monkeypatch.setattr(teleop.TeleopWindow, "_draw", blocked)
+        with closing(window.start_rendering()) as worker:
+            try:
+                worker.draw("before")
+                assert entered.wait(5)
+                pending = worker.capture(names)
+                backend.data.qpos[0] += 0.4
+                mj.mj_forward(backend.model, backend.data)
+                window.poll()
+                worker.draw("skip")
+                assert not pending.result.done()
+            finally:
+                release.set()
+            images, start, end = pending.result.result(timeout=5)
+            assert start <= end
+            for name in names:
+                np.testing.assert_array_equal(images[name], expected[name])
+            worker.draw("after")

@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import sys
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import ExitStack
 from copy import copy
 from itertools import product
 from math import cos, isfinite, radians, sin, tan
+from queue import Empty, SimpleQueue
 from textwrap import wrap
 from threading import current_thread, main_thread
+from time import monotonic_ns
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, cast
 
@@ -17,6 +20,7 @@ import mujoco
 import numpy as np
 
 from ..bodies.head_camera import OVERVIEW_GROUP
+from ..recording import PendingRGB
 
 if TYPE_CHECKING:
     from ..backends.sim.mujoco import MujocoBackend
@@ -579,6 +583,12 @@ class TeleopWindow:
         geom.emission = 0.55
         self._scene.ngeom += 1
 
+    def start_rendering(self) -> RenderWorker:
+        """Transfer GL ownership while the main thread continues to poll GLFW."""
+        # Process startup before the first deadline, preserving queued key edges.
+        glfw.poll_events()
+        return RenderWorker(self)
+
     def draw(self, status_text: str) -> None:
         """Render the current physics state and controls into the desktop framebuffer."""
         window = self._window
@@ -587,11 +597,15 @@ class TeleopWindow:
         width, height = glfw.get_framebuffer_size(window)
         if not width or not height:
             return
+        self._draw(status_text, width, height, _font_scale(window, width))
+
+    def _draw(self, status_text: str, width: int, height: int, font_scale: int) -> None:
+        window = self._window
+        assert window is not None
         # RGB capture can switch to another GL context between display frames.
         glfw.make_context_current(window)
         ctx = self._context
         mj.mjr_setBuffer(mj.mjtFramebuffer.mjFB_WINDOW, ctx)
-        font_scale = _font_scale(window, width)
         if font_scale != ctx.fontScale:
             mj.mjr_changeFont(font_scale, ctx)
         line = ctx.charHeight + max(4, ctx.charHeight // 4)
@@ -649,3 +663,132 @@ class TeleopWindow:
         self._window = None
         self._japanese_overlay.close()
         self._cleanup.close()
+
+
+def _detach_context() -> None:
+    # GLFW accepts a null pointer to release a context, unlike its Python stub.
+    glfw.make_context_current(cast(Any, None))
+
+
+class RenderWorker:
+    """One GL owner, one outstanding preview and bounded pre-command snapshots."""
+
+    _MAX_SNAPSHOTS = 5
+
+    def __init__(self, window: TeleopWindow):
+        if window._window is None:
+            raise RuntimeError("Cannot render a closed window")
+        self._handle = window._window
+        self.window = window
+        self._free: SimpleQueue[Any] = SimpleQueue()
+        # Reserve two slots up front for a simultaneous preview and capture.
+        for _ in range(2):
+            self._free.put(mj.MjData(window._model))
+        self._allocated = 2
+        self._preview: Future | None = None
+        self._camera_scene = mj.MjvScene(window._model, maxgeom=10000)
+        self._camera_option = mj.MjvOption()
+        self._executor = ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="keyboard-gl"
+        )
+        _detach_context()
+
+    def _snapshot(self):
+        try:
+            data = self._free.get_nowait()
+        except Empty:
+            if self._allocated >= self._MAX_SNAPSHOTS:
+                raise RuntimeError("RGB snapshot queue is full")
+            data = mj.MjData(self.window._model)
+            self._allocated += 1
+        mj.mj_copyData(data, self.window._model, self.window._data)
+        return data
+
+    def check(self) -> None:
+        if self._preview is not None and self._preview.done():
+            selected, panel = self._preview.result()
+            if selected == self.window._selected:
+                self.window._overview_panel = panel
+            self._preview = None
+
+    def draw(self, status_text: str) -> None:
+        self.check()
+        if (
+            self._preview is not None
+            or self._free.empty()
+            and self._allocated >= self._MAX_SNAPSHOTS
+        ):
+            return
+        window = self._handle
+        width, height = glfw.get_framebuffer_size(window)
+        if not width or not height:
+            return
+        # Camera gestures and overlay updates remain on the event thread.
+        frame = copy(self.window)
+        frame._data = self._snapshot()
+        frame._views = [(name, copy(camera)) for name, camera in self.window._views]
+        self._preview = self._executor.submit(
+            self._display, frame, status_text, width, height, _font_scale(window, width)
+        )
+
+    def _display(
+        self, frame: TeleopWindow, text: str, width: int, height: int, scale: int
+    ):
+        try:
+            frame._draw(text, width, height, scale)
+            return frame._selected, frame._overview_panel
+        finally:
+            self._free.put(frame._data)
+
+    def capture(self, names: tuple[str, ...]) -> PendingRGB:
+        width, height = self.window._sensor_size
+        data = self._snapshot()
+        return PendingRGB(
+            width * height * 3 * len(names),
+            self._executor.submit(self._render, data, names),
+        )
+
+    def _render(self, data, names: tuple[str, ...]):
+        start = monotonic_ns()
+        window = self.window
+        width, height = window._sensor_size
+        ctx = window._context
+        try:
+            glfw.make_context_current(self._handle)
+            mj.mjr_setBuffer(mj.mjtFramebuffer.mjFB_OFFSCREEN, ctx)
+            if (
+                ctx.currentBuffer != mj.mjtFramebuffer.mjFB_OFFSCREEN
+                or width > ctx.offWidth
+                or height > ctx.offHeight
+            ):
+                raise RuntimeError("Head camera framebuffer unavailable")
+            rect = mj.MjrRect(0, 0, width, height)
+            images = {}
+            camera = mj.MjvCamera()
+            camera.type = mj.mjtCamera.mjCAMERA_FIXED
+            for name in names:
+                camera.fixedcamid = window._model.camera(name).id
+                mj.mjv_updateScene(
+                    window._model,
+                    data,
+                    self._camera_option,
+                    None,
+                    camera,
+                    mj.mjtCatBit.mjCAT_ALL,
+                    self._camera_scene,
+                )
+                mj.mjr_render(rect, self._camera_scene, ctx)
+                rgb = np.empty((height, width, 3), dtype=np.uint8)
+                mj.mjr_readPixels(rgb, None, rect, ctx)
+                images[name] = np.ascontiguousarray(rgb[::-1])
+            return images, start, monotonic_ns()
+        finally:
+            self._free.put(data)
+
+    def close(self) -> None:
+        # Release the context on its owner before GLFW destroys it on the main thread.
+        release = self._executor.submit(_detach_context)
+        self._executor.shutdown(wait=True)
+        release.result()
+        glfw.make_context_current(self._handle)
+        self.check()

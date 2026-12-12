@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- キーボード直接操作の画面描画とRGB生成を制御から分離した．非同期撮影のホスト時刻は `host_snapshot_interval_ns` と `host_render_interval_ns` で確認する．撮影負荷が複製上限を超えると記録を無効にする．[撮影時刻と負荷の扱い](docs/camera-sessions.md)を参照．
+
 - キーボードの直接操作画面では描画時間を短縮するため，物体が落とす影を省く．保存画像の影は維持する．同一tickのPNGを最大3枚並列で低圧縮・可逆保存するため，記録容量は増える場合がある．既存の記録はそのまま読める．
 
 - xArmのIKを `backends.xarm_ik`，衝突形状を `backends.xarm_geometry`，作業範囲を `backends.xarm_workspace`，一括経路認証を `backends.xarm_certification` に移した．これらを直接importしているフォークは参照先を変更する．FK作業領域を再利用し，IKとMuJoCo予測の配列処理を削減した．

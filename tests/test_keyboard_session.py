@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 from itertools import count, cycle
 from pathlib import Path
@@ -968,3 +969,29 @@ def test_hold_feedback_gives_rearm_guidance_and_plain_reasons():
     assert "HOLD - release motion keys, then press Enter to rearm" in text
     assert "left_arm: unreachable target (ik_no_convergence)" in text
     assert "right_arm: held with the other arm (batch_rejected_by_other_arm)" in text
+
+
+@pytest.mark.skipif(
+    os.environ.get("XARM7_TELEOP_WINDOW_TEST") != "1",
+    reason="opt-in desktop window",
+)
+def test_async_keyboard_capture_survives_session_shutdown(tmp_path):
+    from body_integration_toolkit.teleoperators.direct_session import run_keyboard
+
+    out = tmp_path / "async"
+    run_keyboard(Experiment.load(CONFIG), out, max_ticks=11, capture_every=10)
+    manifest, records = read_session(out)
+    assert manifest["camera_capture"]["rendering"] == "asynchronous_snapshot"
+    ticks = [row for row in records if row["type"] == "tick"]
+    assert len(ticks) == 11
+    captures = [row for row in ticks if row.get("camera_frames")]
+    assert [row["tick"] for row in captures] == [0, 10]
+    for row in captures:
+        start, end = row["host_snapshot_interval_ns"]
+        render_start, render_end = row["host_render_interval_ns"]
+        assert start <= end <= row["host_receive_ns"]
+        assert start <= render_start <= render_end
+        assert set(row["camera_frames"]) == {"head_left", "head_right", "head_center"}
+        for ref in row["camera_frames"].values():
+            assert ref["source_time_ns"] == row["time_ns"]
+            assert (out / ref["path"]).is_file()

@@ -12,6 +12,7 @@ from time import monotonic_ns, sleep
 from ..backends.sim.mujoco import MujocoBackend
 from ..bodies.assets import ensure_body_assets
 from ..capture import (
+    camera_frame_references,
     capture_head_views,
     capture_manifest,
     positive_capture_interval,
@@ -414,6 +415,8 @@ def run_keyboard(
         assert isinstance(active, MujocoBackend)
         window = windows.enter_context(closing(TeleopWindow(active, ex.body.safety)))
         manifest["camera_calibration"] = active.head_camera_calibration()
+        if hasattr(window, "start_rendering"):
+            manifest["camera_capture"]["rendering"] = "asynchronous_snapshot"
 
     # Release the offscreen sensor renderer before destroying the window's GLFW context.
     with (
@@ -429,10 +432,18 @@ def run_keyboard(
             output,
             manifest,
             configure=configure,
-        ) as (body, writer, close_backend),
+        ) as (body, writer, _close_backend),
+        ExitStack() as rendering,
     ):
         assert window is not None
         assert isinstance(body, MujocoBackend)
+        renderer = (
+            rendering.enter_context(closing(window.start_rendering()))
+            if hasattr(window, "start_rendering")
+            else None
+        )
+        draw = renderer.draw if renderer else window.draw
+        camera_names = tuple(manifest["camera_calibration"])
         body.enable()
         for episode_index, episode in enumerate(episodes):
             episode_id = episode["id"]
@@ -486,6 +497,8 @@ def run_keyboard(
             end_action = None
             end_key = ""
             while max_ticks is None or tick < max_ticks:
+                if renderer:
+                    renderer.check()
                 keys, elapsed, stall = clock.read(window, waiting=waiting)
                 input_record = {
                     "keyboard_operator_id": who,
@@ -525,7 +538,7 @@ def run_keyboard(
                     if finish:
                         break
                     if clock.poll_ns >= next_draw:
-                        window.draw(
+                        draw(
                             f"Ready {episode_id} - press N to start this trial\n"
                             "Esc finishes the session. Motion keys stay released "
                             "until after N.\n"
@@ -542,7 +555,22 @@ def run_keyboard(
                 time_ns = session_tick * period
                 images = None
                 refs = None
-                if capture:
+                if capture and renderer:
+                    capture_start = monotonic_ns()
+                    images = renderer.capture(camera_names)
+                    input_record["host_snapshot_interval_ns"] = [
+                        capture_start,
+                        monotonic_ns(),
+                    ]
+                    refs = camera_frame_references(
+                        camera_names,
+                        episode_id=episode_id,
+                        tick=tick,
+                        source_time_ns=time_ns,
+                        available_time_ns=time_ns,
+                        clock_id=manifest["clock_id"],
+                    )
+                elif capture:
                     capture_start = monotonic_ns()
                     images, refs = capture_head_views(
                         body,
@@ -658,7 +686,7 @@ def run_keyboard(
                             if reference is None
                             else "Enter, a motion key, N or P"
                         )
-                        window.draw(
+                        draw(
                             f"Ready - press {start_keys} to start\n{adapter.status_text()}"
                         )
                         next_draw = monotonic_ns() + 100_000_000
@@ -709,12 +737,21 @@ def run_keyboard(
                 ):
                     if reference is not None:
                         feedback += "\n" + reference.status_text(blocked)
-                    window.draw(
+                    draw(
                         f"{feedback}\n{adapter.status_text()}\n"
                         f"{episode_id}    tick {tick}    RGB sets {snapshots}    "
                         f"last capture {last_snapshot}{timing_notice}"
                     )
-                    next_draw = monotonic_ns() + 1_000_000_000 // 30
+                    interval = 1_000_000_000 // 30
+                    if renderer:
+                        # Preserve cadence across tick rounding, without catch-up bursts.
+                        next_draw = (
+                            next_draw + interval
+                            if 0 <= now - next_draw < interval
+                            else now + interval
+                        )
+                    else:
+                        next_draw = monotonic_ns() + interval
                 tick += 1
                 session_tick += 1
                 if ending:
@@ -778,7 +815,6 @@ def run_keyboard(
                 end_reason=session_stop_reason or "all_episodes_completed",
             )
         )
-        close_backend()
     return {
         "session": str(output),
         "backend": "mujoco",

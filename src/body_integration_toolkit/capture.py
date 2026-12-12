@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from hashlib import sha256
 
 import numpy as np
@@ -50,7 +51,7 @@ def episode_path_segment(episode_id: str) -> str:
 
 
 def camera_frame_references(
-    images: dict[str, np.ndarray],
+    images: Iterable[str],
     *,
     episode_id: str,
     tick: int,

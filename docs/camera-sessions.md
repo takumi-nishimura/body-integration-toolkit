@@ -25,7 +25,7 @@ BIT_OUTPUT=runs/dora-camera BIT_CAPTURE_EVERY=5 \
   uv run --frozen --extra sim --extra dora dora run dataflows/dual_xarm7_mujoco.yml
 ```
 
-カメラのない身体や `mock`  backendでは同じ記録経路を保ち，画像なしで完結する．撮影を指定しなければ従来どおりレンダラーを開かない．
+カメラのない身体や `mock`  backendでは同じ記録経路を保ち，画像なしで完結する．直接操作の画面では，撮影にも同じGLコンテキストを使う．
 
 ## 画像の因果関係と名前
 
@@ -35,7 +35,11 @@ BIT_OUTPUT=runs/dora-camera BIT_CAPTURE_EVERY=5 \
 
 PNGは `images/<試行のディレクトリ名>/<試行内tick>/<カメラID>.png` に保存する．ディレクトリ名に使う大文字・区切り文字・日本語はUTF-8の各バイトを小文字のpercent-encodingで表すため，大小を区別しない環境でも `A` と `a` を区別できる．符号化後に255バイトを超えた場合は `~` と元の試行IDのSHA-256を使う．記録内の試行IDと画像参照はそのままたどれる．
 
-`host_capture_interval_ns` は描画に要したホスト時間を示す．キーボード経路では，この遅延が入力鮮度へ与えた影響も従来どおり `keyboard_input_expired` などで区別する．
+同期撮影では `host_capture_interval_ns` が描画に要したホスト時間を示す．
+
+キーボード直接操作では，manifestの `camera_capture.rendering` が `asynchronous_snapshot` となる．`host_snapshot_interval_ns` は指令前の状態複製と投入，`host_render_interval_ns` は専用スレッドでの3視点の描画・読出しを示す．どちらもホスト単調時計の開始・終了時刻である．`available_time_ns` はシミュレーション上の状態に対応する論理時刻で，その時点で実時間のRGB処理が完了したことを保証しない．オンライン推論の遅延を再現する場合は描画完了時刻を使う．
+
+画面は約30 Hzを目標に，描画中の更新を見送る．状態複製は画面と撮影で最大5個を共用する．撮影が追いつかず空きがない場合や画像生成に失敗した場合は記録を無効にする．撮影間隔を長くして負荷を下げられる．
 
 ## 試行境界の契約
 
