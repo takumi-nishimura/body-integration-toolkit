@@ -17,8 +17,11 @@ from tests.xarm_fixtures import (
 )
 
 mujoco = pytest.importorskip("mujoco")
+xarm_certification = import_module(
+    "body_integration_toolkit.backends.xarm_certification"
+)
 xarm_model = import_module("body_integration_toolkit.backends.xarm_model")
-XArmBatchCertificationSession = xarm_model.XArmBatchCertificationSession
+XArmBatchCertificationSession = xarm_certification.XArmBatchCertificationSession
 XArmMirrorModel = xarm_model.XArmMirrorModel
 
 # Compact deterministic reconstruction of keyboard tick 7574. The recorded

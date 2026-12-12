@@ -144,10 +144,10 @@ def resolve_batch_inspector(explicit=None):
             raise TypeError("batch_inspector must be callable")
         return explicit
     try:
-        from . import xarm_model
+        from . import xarm_certification
     except ImportError:
         return None
-    inspector = getattr(xarm_model, "inspect_xarm_batch", None)
+    inspector = getattr(xarm_certification, "inspect_xarm_batch", None)
     return inspector if callable(inspector) else None
 
 
@@ -155,10 +155,12 @@ def prepare_batch_geometry(mirror, inspector) -> None:
     """Precompute geometry for the built-in inspector before enabling motion."""
     if inspector is None:
         return
-    from . import xarm_model
+    from . import xarm_certification
 
-    if inspector is getattr(xarm_model, "inspect_xarm_batch", None):
-        xarm_model.prepare_safety_geometry(mirror)
+    if inspector is getattr(xarm_certification, "inspect_xarm_batch", None):
+        from .xarm_geometry import prepare_safety_geometry
+
+        prepare_safety_geometry(mirror)
 
 
 def _field(container: Any, name: str, default: Any = None) -> Any:
@@ -357,7 +359,7 @@ def prepare_xarm_batch(
             "batch_geometry_unavailable",
             {
                 **base_evidence,
-                "detail": "backends.xarm_model.inspect_xarm_batch missing",
+                "detail": "backends.xarm_certification.inspect_xarm_batch missing",
             },
         )
     if safety_config is None:
@@ -390,10 +392,12 @@ def prepare_xarm_batch(
     certification_session = None
     try:
         if inspector is production_inspector:
-            from . import xarm_model
+            from . import xarm_certification
 
-            raw, certification_session = xarm_model.inspect_xarm_batch_with_session(
-                mirror, targets, safety_config
+            raw, certification_session = (
+                xarm_certification.inspect_xarm_batch_with_session(
+                    mirror, targets, safety_config
+                )
             )
         else:
             raw = inspector(mirror, targets, safety_config)

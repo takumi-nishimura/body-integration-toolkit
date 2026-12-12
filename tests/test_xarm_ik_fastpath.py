@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from body_integration_toolkit.backends.xarm_model import (
+from body_integration_toolkit.backends.xarm_ik import (
     XARM_ANGLE_TOL_RAD,
     XARM_POSITION_TOL_M,
     solve_xarm_tcp_ik,

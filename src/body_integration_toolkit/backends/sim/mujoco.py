@@ -29,8 +29,8 @@ from ..base import BackendCapabilities, BackendLifecycle, BodyState, Pose, SendR
 from ..batch import (
     control_exception_payload,
     not_sent_arm_result,
-    restore_control_interrupt,
     rejected_arm_result,
+    restore_control_interrupt,
     validated_arm_commands,
 )
 from ..mujoco_quaternion import quaternion_xyzw_from_matrix
@@ -41,18 +41,18 @@ from ..xarm_batch import (
     prepare_xarm_batch,
     resolve_batch_inspector,
 )
-from ..xarm_model import (
-    HEAD_CAMERA_OFFSETS as _HEAD_CAMERA_OFFSETS,
-    XARM_STEP_NS,
-    XArmGripperIndices as _GripperIndices,
-    XArmIndices as _ArmIndices,
+from ..xarm_geometry import (
     _collision_geom,
     _joint_lever_bound,
     bounded_gripper_displacement_budget_m,
-    solve_xarm_tcp_ik,
-    assemble_xarm_body as _assemble,
-    pose_wxyz as _wxyz,
 )
+from ..xarm_ik import solve_xarm_tcp_ik
+from ..xarm_model import HEAD_CAMERA_OFFSETS as _HEAD_CAMERA_OFFSETS
+from ..xarm_model import XARM_STEP_NS
+from ..xarm_model import XArmGripperIndices as _GripperIndices
+from ..xarm_model import XArmIndices as _ArmIndices
+from ..xarm_model import assemble_xarm_body as _assemble
+from ..xarm_model import pose_wxyz as _wxyz
 
 if TYPE_CHECKING:
     from mujoco.viewer import Handle

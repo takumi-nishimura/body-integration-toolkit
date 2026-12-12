@@ -7,11 +7,15 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 from body_integration_toolkit.bodies.configuration import load_body
-from body_integration_toolkit.contracts import Arm, Pose
 from body_integration_toolkit.bodies.hand import trigger_input
+from body_integration_toolkit.contracts import Arm, Pose
 from tests.xarm_fixtures import (
     XARM7_ASSETS as ASSETS,
+)
+from tests.xarm_fixtures import (
     XARM7_GRIPPER as GRIPPER,
+)
+from tests.xarm_fixtures import (
     dual_xarm7_arms,
     dual_xarm7_safety,
     prepared_mujoco_backend,

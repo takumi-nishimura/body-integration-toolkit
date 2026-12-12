@@ -27,6 +27,11 @@ from body_integration_toolkit.contracts import Pose
 from tests.xarm_fixtures import XARM7_GRIPPER, dual_xarm7_safety, xarm7_arm
 
 mujoco = pytest.importorskip("mujoco")
+xarm_certification = import_module(
+    "body_integration_toolkit.backends.xarm_certification"
+)
+xarm_geometry = import_module("body_integration_toolkit.backends.xarm_geometry")
+xarm_ik = import_module("body_integration_toolkit.backends.xarm_ik")
 xarm_model = import_module("body_integration_toolkit.backends.xarm_model")
 XArmMirrorModel = xarm_model.XArmMirrorModel
 
@@ -79,7 +84,7 @@ def single_mirror():
 
 @pytest.fixture(scope="module")
 def single_geometry(single_mirror):
-    return xarm_model.prepare_safety_geometry(single_mirror)
+    return xarm_geometry.prepare_safety_geometry(single_mirror)
 
 
 @pytest.fixture(scope="module")
@@ -96,7 +101,7 @@ def dual_mirror():
 
 @pytest.fixture(scope="module")
 def dual_geometry(dual_mirror):
-    return xarm_model.prepare_safety_geometry(dual_mirror)
+    return xarm_geometry.prepare_safety_geometry(dual_mirror)
 
 
 @contextmanager
@@ -162,10 +167,10 @@ def test_signed_aabb_lower_bound_vector_matches_scalar_small_cases(
     minimum = np.array((minimum1, minimum2), dtype=float)
     maximum = np.array((maximum1, maximum2), dtype=float)
 
-    scalar = xarm_model._signed_aabb_distance_lower_bound(
+    scalar = xarm_geometry._signed_aabb_distance_lower_bound(
         minimum[0], maximum[0], minimum[1], maximum[1]
     )
-    vector = xarm_model._signed_aabb_distance_lower_bounds(
+    vector = xarm_geometry._signed_aabb_distance_lower_bounds(
         minimum, maximum, np.array([0]), np.array([1])
     )
 
@@ -191,18 +196,18 @@ def test_signed_aabb_lower_bound_vector_matches_scalar_randomized():
     first = np.arange(0, len(centers), 2)
     second = first + 1
 
-    vector = xarm_model._signed_aabb_distance_lower_bounds(
+    vector = xarm_geometry._signed_aabb_distance_lower_bounds(
         minimum, maximum, first, second
     )
     scalar = np.array(
         [
-            xarm_model._signed_aabb_distance_lower_bound(
+            xarm_geometry._signed_aabb_distance_lower_bound(
                 minimum[left], maximum[left], minimum[right], maximum[right]
             )
             for left, right in zip(first, second, strict=True)
         ]
     )
-    reverse = xarm_model._signed_aabb_distance_lower_bounds(
+    reverse = xarm_geometry._signed_aabb_distance_lower_bounds(
         minimum, maximum, second, first
     )
 
@@ -249,7 +254,7 @@ def _patch_world_aabbs(monkeypatch, minimum: np.ndarray, maximum: np.ndarray) ->
     def synthetic_world_aabbs(model, data, centers=None, halves=None):
         return minimum.copy(), maximum.copy()
 
-    monkeypatch.setattr(xarm_model, "_world_aabbs", synthetic_world_aabbs)
+    monkeypatch.setattr(xarm_certification, "_world_aabbs", synthetic_world_aabbs)
 
 
 def _patch_distance_oracle(
@@ -298,7 +303,7 @@ def test_nonnegative_squared_comparison_cannot_cull_margin_boundary(
     _patch_world_aabbs(monkeypatch, minimum, maximum)
     calls = _patch_distance_oracle(monkeypatch, pair, margin)
 
-    result = xarm_model.inspect_xarm_batch(
+    result = xarm_certification.inspect_xarm_batch(
         single_mirror, {"left_arm": single_mirror.tcp_pose("left_arm")}, safety
     )
 
@@ -333,14 +338,14 @@ def test_negative_escape_margin_uses_signed_ordering_without_squaring(
     _patch_world_aabbs(monkeypatch, minimum, maximum)
     calls = _patch_distance_oracle(monkeypatch, pair, -0.02)
 
-    result = xarm_model.inspect_xarm_batch(
+    result = xarm_certification.inspect_xarm_batch(
         single_mirror,
         {"left_arm": single_mirror.tcp_pose("left_arm")},
         safety,
         clearance_margin_override_m=-0.01,
     )
 
-    assert xarm_model._signed_aabb_distance_lower_bound(
+    assert xarm_geometry._signed_aabb_distance_lower_bound(
         minimum[pair.geom1],
         maximum[pair.geom1],
         minimum[pair.geom2],
@@ -365,7 +370,7 @@ def test_world_aabbs_do_not_underapproximate_exact_rotated_box():
     )
     data = cast(Any, SimpleNamespace(geom_xmat=xmat, geom_xpos=position))
 
-    minimum, maximum = xarm_model._world_aabbs(model, data)
+    minimum, maximum = xarm_geometry._world_aabbs(model, data)
 
     rotation = xmat.reshape(3, 3)
     underapproximations = []
@@ -416,7 +421,7 @@ def test_world_aabbs_outwardly_contain_fixed_seed_rotated_boxes():
         )
         data = cast(Any, SimpleNamespace(geom_xmat=xmat, geom_xpos=position))
 
-        minimum, maximum = xarm_model._world_aabbs(model, data)
+        minimum, maximum = xarm_geometry._world_aabbs(model, data)
 
         violations = []
         for axis in range(3):
@@ -586,7 +591,7 @@ def test_directional_refinement_never_culls_an_exact_certificate_violation(
             return real_geom_distance(model, data, geom1, geom2, distmax, fromto)
 
         monkeypatch.setattr(xarm_model.mj, "mj_geomDistance", recording_geom_distance)
-        result = xarm_model.inspect_xarm_batch(
+        result = xarm_certification.inspect_xarm_batch(
             single_mirror, {"left_arm": single_mirror.tcp_pose("left_arm")}, safety
         )
 
@@ -653,13 +658,13 @@ def _manual_world_aabbs(model, data, geometry) -> tuple[np.ndarray, np.ndarray]:
             r22,
         ) = data.geom_xmat[geom].tolist()
         cx, cy, cz, hx, hy, hz = geometry.geom_aabb_tuples[geom]
-        minimum[geom, 0], maximum[geom, 0] = xarm_model._world_aabb_axis_bounds(
+        minimum[geom, 0], maximum[geom, 0] = xarm_geometry._world_aabb_axis_bounds(
             px, r00, r01, r02, cx, cy, cz, hx, hy, hz
         )
-        minimum[geom, 1], maximum[geom, 1] = xarm_model._world_aabb_axis_bounds(
+        minimum[geom, 1], maximum[geom, 1] = xarm_geometry._world_aabb_axis_bounds(
             py, r10, r11, r12, cx, cy, cz, hx, hy, hz
         )
-        minimum[geom, 2], maximum[geom, 2] = xarm_model._world_aabb_axis_bounds(
+        minimum[geom, 2], maximum[geom, 2] = xarm_geometry._world_aabb_axis_bounds(
             pz, r20, r21, r22, cx, cy, cz, hx, hy, hz
         )
     return minimum, maximum
@@ -704,13 +709,13 @@ def _escape_broadphase_decisions(
     geom1 = geometry.pair_geom1
     geom2 = geometry.pair_geom2
     if vectorized:
-        signed_lower = xarm_model._signed_aabb_distance_lower_bounds(
+        signed_lower = xarm_geometry._signed_aabb_distance_lower_bounds(
             minimum, maximum, geom1, geom2
         )
     else:
         signed_lower = np.array(
             [
-                xarm_model._signed_aabb_distance_lower_bound(
+                xarm_geometry._signed_aabb_distance_lower_bound(
                     minimum[pair.geom1],
                     maximum[pair.geom1],
                     minimum[pair.geom2],
@@ -740,7 +745,7 @@ def test_fast_and_fallback_broadphase_decisions_agree_in_subdivided_cells(
     )
 
     with _preserved_configuration(dual_mirror):
-        assert xarm_model.solve_xarm_tcp_ik(
+        assert xarm_ik.solve_xarm_tcp_ik(
             dual_mirror.model,
             dual_mirror.data,
             dual_mirror._ik,
@@ -760,7 +765,7 @@ def test_fast_and_fallback_broadphase_decisions_agree_in_subdivided_cells(
             ),
             close_right.quaternion_xyzw,
         )
-        assert xarm_model.solve_xarm_tcp_ik(
+        assert xarm_ik.solve_xarm_tcp_ik(
             dual_mirror.model,
             dual_mirror.data,
             dual_mirror._ik,
@@ -792,7 +797,7 @@ def test_fast_and_fallback_broadphase_decisions_agree_in_subdivided_cells(
             scratch.qpos[:] = dual_mirror.data.qpos
             scratch.qpos[right_qpos] = close_qpos + parameter * delta
             mujoco.mj_kinematics(dual_mirror.model, scratch)
-            fast_minimum, fast_maximum = xarm_model._world_aabbs(
+            fast_minimum, fast_maximum = xarm_geometry._world_aabbs(
                 dual_mirror.model,
                 scratch,
                 dual_geometry.geom_aabb_centers,
@@ -864,7 +869,7 @@ def test_fixed_snapshot_static_arm_arm_worst_pair_matches_exact_oracle(
         solutions = {}
         for arm_id, shift in (("left_arm", -0.10), ("right_arm", 0.10)):
             target = shifted(dual_mirror.tcp_pose(arm_id), shift)
-            assert xarm_model.solve_xarm_tcp_ik(
+            assert xarm_ik.solve_xarm_tcp_ik(
                 dual_mirror.model,
                 dual_mirror.data,
                 dual_mirror._ik,
@@ -877,7 +882,7 @@ def test_fixed_snapshot_static_arm_arm_worst_pair_matches_exact_oracle(
         _set_arm_qpos(dual_mirror, solutions)
 
         safety = _wide_safety(dual_mirror, gripper_motion_model="fixed_at_snapshot")
-        result = xarm_model.inspect_xarm_batch(
+        result = xarm_certification.inspect_xarm_batch(
             dual_mirror, _current_targets(dual_mirror), safety
         )
         exact_distances = _exact_static_distances(
@@ -902,7 +907,7 @@ def test_fixed_snapshot_nominal_clearance_remains_conservative_for_all_pair_kind
     dual_mirror, dual_geometry
 ):
     safety = _wide_safety(dual_mirror, gripper_motion_model="fixed_at_snapshot")
-    result = xarm_model.inspect_xarm_batch(
+    result = xarm_certification.inspect_xarm_batch(
         dual_mirror, _current_targets(dual_mirror), safety
     )
     exact_distances = _exact_static_distances(
@@ -936,7 +941,7 @@ def test_stationary_environment_violation_is_not_dropped_when_other_arm_moves(
             right.quaternion_xyzw,
         )
 
-        result = xarm_model.inspect_xarm_batch(
+        result = xarm_certification.inspect_xarm_batch(
             dual_mirror, {"right_arm": target}, safety
         )
 
@@ -959,7 +964,7 @@ def test_fixed_snapshot_static_environment_worst_pair_matches_exact_oracle(
             },
         )
         safety = _wide_safety(dual_mirror, gripper_motion_model="fixed_at_snapshot")
-        result = xarm_model.inspect_xarm_batch(
+        result = xarm_certification.inspect_xarm_batch(
             dual_mirror, _current_targets(dual_mirror), safety
         )
         exact_distances = _exact_static_distances(

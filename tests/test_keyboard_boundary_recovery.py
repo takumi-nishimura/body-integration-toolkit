@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from body_integration_toolkit.backends.xarm_model import solve_xarm_tcp_ik
+from body_integration_toolkit.backends.xarm_ik import solve_xarm_tcp_ik
 from body_integration_toolkit.bodies.hand import xarm_ctrl_for_opening
 from body_integration_toolkit.contracts import Pose
 from body_integration_toolkit.recording import read_session

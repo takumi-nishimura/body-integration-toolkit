@@ -2,19 +2,16 @@
 
 from __future__ import annotations
 
-import numpy as np
-import pytest
-
 from dataclasses import replace
 from typing import cast
 
+import numpy as np
+import pytest
 from scipy.spatial.transform import Rotation
 
-from body_integration_toolkit.backends.xarm_model import (
-    XArmMirrorModel,
-    inspect_xarm_batch,
-    solve_xarm_tcp_ik,
-)
+from body_integration_toolkit.backends.xarm_certification import inspect_xarm_batch
+from body_integration_toolkit.backends.xarm_ik import solve_xarm_tcp_ik
+from body_integration_toolkit.backends.xarm_model import XArmMirrorModel
 from body_integration_toolkit.bodies.hand import xarm_ctrl_for_opening
 from body_integration_toolkit.contracts import ArmCommand, Pose
 from tests.xarm_fixtures import (
@@ -260,7 +257,7 @@ def test_joint_space_prefix_accepted_target_matches_forward_kinematics(trapped_s
 
 
 def test_joint_space_prefix_is_clear_in_cold_independent_certifier(trapped_sim):
-    from body_integration_toolkit.backends.xarm_model import (
+    from body_integration_toolkit.backends.xarm_certification import (
         XArmBatchCertificationSession,
     )
 
@@ -279,10 +276,10 @@ def test_joint_space_prefix_is_clear_in_cold_independent_certifier(trapped_sim):
 
 def test_zero_motion_last_ulp_uncertainty_is_fail_closed(trapped_sim, monkeypatch):
     from body_integration_toolkit.backends import xarm_model
-    from body_integration_toolkit.backends.xarm_model import (
+    from body_integration_toolkit.backends.xarm_certification import (
         XArmBatchCertificationSession,
-        prepare_safety_geometry,
     )
+    from body_integration_toolkit.backends.xarm_geometry import prepare_safety_geometry
 
     mirror = cast(XArmMirrorModel, trapped_sim._safety_mirror)
     targets = {
@@ -320,7 +317,7 @@ def test_zero_motion_last_ulp_uncertainty_is_fail_closed(trapped_sim, monkeypatc
 
 
 def test_joint_prefix_endpoint_workspace_bounds_are_fail_closed(monkeypatch):
-    from body_integration_toolkit.backends.xarm_model import (
+    from body_integration_toolkit.backends.xarm_certification import (
         XArmBatchCertificationSession,
     )
 
@@ -352,7 +349,7 @@ def test_joint_prefix_endpoint_workspace_bounds_are_fail_closed(monkeypatch):
 
 
 def test_nested_certification_cache_is_scoped_to_target_and_snapshot(trapped_sim):
-    from body_integration_toolkit.backends.xarm_model import (
+    from body_integration_toolkit.backends.xarm_certification import (
         XArmBatchCertificationSession,
     )
 
@@ -630,12 +627,12 @@ def test_non_worsening_lateral_workspace_escape_remains_accepted():
 
 
 def test_workspace_path_uncertainty_is_fail_closed(monkeypatch):
-    from body_integration_toolkit.backends import xarm_model
-    from body_integration_toolkit.backends.xarm_model import (
+    from body_integration_toolkit.backends import xarm_workspace
+    from body_integration_toolkit.backends.xarm_certification import (
         XArmBatchCertificationSession,
     )
 
-    monkeypatch.setattr(xarm_model, "_WORKSPACE_PATH_ACCELERATION_MARGIN", 1e12)
+    monkeypatch.setattr(xarm_workspace, "_WORKSPACE_PATH_ACCELERATION_MARGIN", 1e12)
     with prepared_mujoco_backend(
         dual_xarm7_arms(gripper=XARM7_GRIPPER),
         XARM7_ASSETS,

@@ -12,12 +12,12 @@ from typing import cast
 import numpy as np
 import pytest
 
-from body_integration_toolkit.backends import xarm_model
+from body_integration_toolkit.backends import xarm_certification
 from body_integration_toolkit.backends.sim.mujoco import MujocoBackend
-from body_integration_toolkit.backends.xarm_model import (
+from body_integration_toolkit.backends.xarm_certification import inspect_xarm_batch
+from body_integration_toolkit.backends.xarm_geometry import (
     _signed_aabb_distance_lower_bound,
     _signed_aabb_distance_lower_bounds,
-    inspect_xarm_batch,
 )
 from body_integration_toolkit.bodies.configuration import load_body
 from body_integration_toolkit.bodies.hand import trigger_input
@@ -189,7 +189,7 @@ def test_cartesian_prefix_search_reuses_successful_ik_as_seed(monkeypatch):
     with prepared_full_body_backend() as sim:
         start = sim.observe()["left_arm"].pose
         target = Pose((0.50, 0.0, 0.75), start.quaternion_xyzw)
-        original_solve = xarm_model.solve_xarm_tcp_ik
+        original_solve = xarm_certification.solve_xarm_tcp_ik
         calls = []
 
         def solve_spy(model, source, scratch, arm, solve_target, **kwargs):
@@ -205,7 +205,7 @@ def test_cartesian_prefix_search_reuses_successful_ik_as_seed(monkeypatch):
             )
             return converged
 
-        monkeypatch.setattr(xarm_model, "solve_xarm_tcp_ik", solve_spy)
+        monkeypatch.setattr(xarm_certification, "solve_xarm_tcp_ik", solve_spy)
         result = sim.send("left_arm", target)
 
         assert result.reason == ""

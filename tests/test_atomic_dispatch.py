@@ -445,7 +445,7 @@ def test_hand_only_bounded_default_inspects_stationary_arms_once_with_full_envel
     pytest.importorskip("mujoco")
     from dataclasses import replace
     from body_integration_toolkit.backends.sim.mujoco import MujocoBackend
-    from body_integration_toolkit.backends.xarm_model import inspect_xarm_batch
+    from body_integration_toolkit.backends.xarm_certification import inspect_xarm_batch
     from body_integration_toolkit.bodies.hand import trigger_input
     from tests.xarm_fixtures import (
         XARM7_ASSETS,

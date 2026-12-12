@@ -19,9 +19,15 @@ from body_integration_toolkit.geometry import multiply
 from body_integration_toolkit.scenario import Experiment
 
 mujoco = pytest.importorskip("mujoco")
+xarm_certification = import_module(
+    "body_integration_toolkit.backends.xarm_certification"
+)
+xarm_geometry = import_module("body_integration_toolkit.backends.xarm_geometry")
+xarm_ik = import_module("body_integration_toolkit.backends.xarm_ik")
 xarm_model = import_module("body_integration_toolkit.backends.xarm_model")
+xarm_workspace = import_module("body_integration_toolkit.backends.xarm_workspace")
 XArmMirrorModel = xarm_model.XArmMirrorModel
-inspect_xarm_batch = xarm_model.inspect_xarm_batch
+inspect_xarm_batch = xarm_certification.inspect_xarm_batch
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -310,7 +316,7 @@ def test_nominal_motion_remains_clear_across_stock_gripper_openings(dual_mirror)
 
 
 def test_rotational_displacement_coefficients_bound_sampled_link_motion(dual_mirror):
-    geometry = xarm_model._SafetyModelGeometry(
+    geometry = xarm_geometry._SafetyModelGeometry(
         dual_mirror.model, dual_mirror.data, dual_mirror.arms, dual_mirror.grippers
     )
     scratch_initial = mujoco.MjData(dual_mirror.model)
@@ -325,7 +331,7 @@ def test_rotational_displacement_coefficients_bound_sampled_link_motion(dual_mir
         mujoco.mj_kinematics(dual_mirror.model, scratch_moved)
         bounds = geometry.coefficients[arm_id] @ np.abs(delta)
         for geom in np.flatnonzero(bounds > 0.0):
-            points = xarm_model._geom_local_points(dual_mirror.model, int(geom))
+            points = xarm_geometry._geom_local_points(dual_mirror.model, int(geom))
             initial_rotation = scratch_initial.geom_xmat[geom].reshape(3, 3)
             moved_rotation = scratch_moved.geom_xmat[geom].reshape(3, 3)
             initial = scratch_initial.geom_xpos[geom] + points @ initial_rotation.T
@@ -335,7 +341,7 @@ def test_rotational_displacement_coefficients_bound_sampled_link_motion(dual_mir
 
 
 def test_full_travel_envelope_contains_an_unsampled_opening(dual_mirror):
-    geometry = xarm_model._SafetyModelGeometry(
+    geometry = xarm_geometry._SafetyModelGeometry(
         dual_mirror.model, dual_mirror.data, dual_mirror.arms, dual_mirror.grippers
     )
     joint_names = (
@@ -358,7 +364,7 @@ def test_full_travel_envelope_contains_an_unsampled_opening(dual_mirror):
         scratch.qpos[qpos] = opening
         mujoco.mj_kinematics(dual_mirror.model, scratch)
         rotation = scratch.geom_xmat[geom].reshape(3, 3)
-        points = xarm_model._geom_local_points(dual_mirror.model, geom)
+        points = xarm_geometry._geom_local_points(dual_mirror.model, geom)
         world = scratch.geom_xpos[geom] + points @ rotation.T
         base_rotation = scratch.xmat[root].reshape(3, 3)
         return (world - scratch.xpos[root]) @ base_rotation
@@ -433,7 +439,7 @@ def test_stationary_batch_is_certified_once_without_empty_grid_duplication(dual_
 def test_gripper_envelope_hull_matches_full_trajectory_and_bounds_unit_sphere(
     dual_mirror,
 ):
-    geometry = xarm_model._SafetyModelGeometry(
+    geometry = xarm_geometry._SafetyModelGeometry(
         dual_mirror.model, dual_mirror.data, dual_mirror.arms, dual_mirror.grippers
     )
     rng = np.random.default_rng(12345)
@@ -474,7 +480,7 @@ def test_gripper_envelope_hull_matches_full_trajectory_and_bounds_unit_sphere(
 def test_world_aabbs_fast_formula_matches_eight_corner_projection(dual_mirror):
     model = dual_mirror.model
     data = dual_mirror.data
-    fast_min, fast_max = xarm_model._world_aabbs(model, data)
+    fast_min, fast_max = xarm_geometry._world_aabbs(model, data)
 
     centers = model.geom_aabb[:, :3]
     halves = model.geom_aabb[:, 3:]
@@ -507,7 +513,7 @@ def test_scalar_broadphase_and_initial_grid_bound_close_proximity_queries(
             ),
             right_pose.quaternion_xyzw,
         )
-        solved = xarm_model.solve_xarm_tcp_ik(
+        solved = xarm_ik.solve_xarm_tcp_ik(
             dual_mirror.model,
             dual_mirror.data,
             dual_mirror._ik,
@@ -687,7 +693,7 @@ def test_inspection_invalidates_across_mirror_mutations_and_distinct_configs(
         # previously clear fixed-snapshot target to reject with no stale reuse.
         right = dual_mirror.tcp_pose("right_arm")
         closer_right = _shifted(right, 0.08)
-        assert xarm_model.solve_xarm_tcp_ik(
+        assert xarm_ik.solve_xarm_tcp_ik(
             dual_mirror.model,
             dual_mirror.data,
             dual_mirror._ik,
@@ -709,7 +715,7 @@ def test_inspection_invalidates_across_mirror_mutations_and_distinct_configs(
 def test_planar_support_table_covers_all_gripper_envelopes_and_matches_world_basis(
     dual_mirror,
 ):
-    geometry = xarm_model._SafetyModelGeometry(
+    geometry = xarm_geometry._SafetyModelGeometry(
         dual_mirror.model, dual_mirror.data, dual_mirror.arms, dual_mirror.grippers
     )
     assert geometry._all_envelopes_planar
@@ -775,7 +781,7 @@ def test_broadphase_fast_path_matches_fallbacks_under_subdivision(
         max_sweep_substeps=16,
     )
 
-    geometry = xarm_model.prepare_safety_geometry(dual_mirror)
+    geometry = xarm_geometry.prepare_safety_geometry(dual_mirror)
     optimized = inspect_xarm_batch(dual_mirror, targets, safety)
     assert optimized.status == "clear"
     assert cast(int, optimized.evidence["configuration_checks"]) > 4
@@ -831,25 +837,25 @@ def test_workspace_escape_requires_componentwise_non_worsening_and_strict_reduct
     bounds = AxisAlignedBounds((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))
     current = (1.10, 0.5, 0.5)
 
-    inward, inward_evidence = xarm_model._workspace_non_worsening(
+    inward, inward_evidence = xarm_workspace._workspace_non_worsening(
         bounds, current, (1.05, 0.5, 0.5)
     )
     assert inward
     assert inward_evidence["reduction_m"] == pytest.approx(0.05)
 
-    inside, inside_evidence = xarm_model._workspace_non_worsening(
+    inside, inside_evidence = xarm_workspace._workspace_non_worsening(
         bounds, current, (0.95, 0.5, 0.5)
     )
     assert inside
     assert inside_evidence["target_inside_bounds"]
     assert inside_evidence["reduction_m"] == pytest.approx(0.10)
 
-    traded, traded_evidence = xarm_model._workspace_non_worsening(
+    traded, traded_evidence = xarm_workspace._workspace_non_worsening(
         bounds, current, (1.02, 0.5, -0.01)
     )
     assert not traded
     assert not traded_evidence["componentwise_not_worse"]
 
     for endpoint in ((1.10, 0.5, 0.5), (1.11, 0.5, 0.5)):
-        allowed, _ = xarm_model._workspace_non_worsening(bounds, current, endpoint)
+        allowed, _ = xarm_workspace._workspace_non_worsening(bounds, current, endpoint)
         assert not allowed

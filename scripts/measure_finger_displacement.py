@@ -16,21 +16,19 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from body_integration_toolkit.backends.xarm_geometry import _collision_geom, _geom_name
+from body_integration_toolkit.backends.xarm_model import (
+    XARM_GRIPPER_DRIVER_TRAVEL_RAD,
+    XARM_STEP_NS,
+)
+from body_integration_toolkit.bodies.hand import trigger_input  # noqa: E402
+from body_integration_toolkit.contracts import ArmCommand, Pose  # noqa: E402
 from tests.xarm_fixtures import (  # noqa: E402
     XARM7_GRIPPER,
     dual_xarm7_arms,
     dual_xarm7_safety,
     prepared_mujoco_backend,
 )
-
-from body_integration_toolkit.backends.xarm_model import (  # noqa: E402
-    XARM_GRIPPER_DRIVER_TRAVEL_RAD,
-    XARM_STEP_NS,
-    _collision_geom,
-    _geom_name,
-)
-from body_integration_toolkit.bodies.hand import trigger_input  # noqa: E402
-from body_integration_toolkit.contracts import ArmCommand, Pose  # noqa: E402
 
 ARMS = ("left_arm", "right_arm")
 OPENINGS = (1.0, 0.5, 0.02)

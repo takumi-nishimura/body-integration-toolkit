@@ -23,12 +23,12 @@ from tests.xarm_fixtures import (
 )
 
 mujoco = pytest.importorskip("mujoco")
-xarm_model = import_module("body_integration_toolkit.backends.xarm_model")
+xarm_geometry = import_module("body_integration_toolkit.backends.xarm_geometry")
 
 
 def test_unrolled_signed_aabb_matches_sequence_form_exactly():
-    scalar = xarm_model._signed_aabb_distance_lower_bound
-    unrolled = xarm_model._signed_aabb_distance_lower_bound_values
+    scalar = xarm_geometry._signed_aabb_distance_lower_bound
+    unrolled = xarm_geometry._signed_aabb_distance_lower_bound_values
     rng = np.random.default_rng(7574)
     for _ in range(512):
         minimum1 = rng.normal(size=3)
