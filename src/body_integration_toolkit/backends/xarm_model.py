@@ -208,6 +208,18 @@ def assemble_xarm_body(
     camera_mounts: Sequence[CameraMount] = (),
     frame_model: str | None = None,
 ) -> mj.MjModel:
+    scene = build_xarm_scene(arms, assets, head_rig, camera_mounts, frame_model)
+    return scene.compile()
+
+
+def build_xarm_scene(
+    arms: Sequence[Arm],
+    assets: BodyAssets,
+    head_rig: HeadCameraRig | None,
+    camera_mounts: Sequence[CameraMount] = (),
+    frame_model: str | None = None,
+) -> mj.MjSpec:
+    """Build a fresh scene so simulations can add task objects before compilation."""
     annotations = OVERVIEW_GROUP if head_rig and head_rig.housing else 0
     scene = mj.MjSpec.from_string("""
         <mujoco model="body integration toolkit">
@@ -264,7 +276,7 @@ def assemble_xarm_body(
             group=annotations,
         )
         add_axes(target, 0.049, 0.077, 0.0025, annotations)
-    return scene.compile()
+    return scene
 
 
 @dataclass(frozen=True)
