@@ -535,6 +535,7 @@ def test_native_window_displays_color_views_and_keeps_physics_read_only(
             gl_wrappers[name] = count_allocation
 
     def render_view(rect, scene, ctx):
+        assert not scene.flags[mj.mjtRndFlag.mjRND_SHADOW]
         views.append(rect)
         render(rect, scene, ctx)
 

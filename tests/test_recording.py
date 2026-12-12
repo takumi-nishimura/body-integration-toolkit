@@ -217,6 +217,28 @@ def test_stereo_snapshot_owns_and_seals_all_three_rgb_images(tmp_path, damaged):
         read_session(directory)
 
 
+def test_failed_view_prevents_tick_publication(tmp_path):
+    import numpy as np
+
+    pytest.importorskip("PIL.Image")
+    directory = tmp_path / "failed-view"
+    frames = {eye: {"path": f"{eye}.png"} for eye in ("left", "right", "center")}
+    pixels = {eye: np.zeros((2, 2, 3), dtype=np.uint8) for eye in frames}
+    with (
+        pytest.raises(SessionError, match="FileExistsError"),
+        SessionWriter(directory, MANIFEST) as writer,
+    ):
+        (directory / "right.png").write_bytes(b"existing")
+        writer.append(START)
+        writer.append(
+            {"type": "tick", "episode_id": "e1", "camera_frames": frames},
+            rgb_images=pixels,
+        )
+    assert status(directory)["status"] == "invalid"
+    assert (directory / "right.png").read_bytes() == b"existing"
+    assert json.loads((directory / "records.jsonl").read_bytes()) == START
+
+
 def test_rgb_bytes_are_bounded_and_cannot_write_outside_the_session(tmp_path):
     import numpy as np
 

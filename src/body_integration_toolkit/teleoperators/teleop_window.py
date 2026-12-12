@@ -393,6 +393,8 @@ class TeleopWindow:
             option.geomgroup[OVERVIEW_GROUP] = visible
             option.sitegroup[OVERVIEW_GROUP] = visible
         self._scene = mj.MjvScene(self._model, maxgeom=2000)
+        # Avoid a shadow pass per panel. Capture owns a separate scene.
+        self._scene.flags[mj.mjtRndFlag.mjRND_SHADOW] = 0
         self._japanese_overlay = _JapaneseOverlay()
 
         with ExitStack() as setup:

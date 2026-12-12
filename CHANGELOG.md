@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- キーボードの直接操作画面では描画時間を短縮するため，物体が落とす影を省く．保存画像の影は維持する．同一tickのPNGを最大3枚並列で低圧縮・可逆保存するため，記録容量は増える場合がある．既存の記録はそのまま読める．
+
 - xArmのIKを `backends.xarm_ik`，衝突形状を `backends.xarm_geometry`，作業範囲を `backends.xarm_workspace`，一括経路認証を `backends.xarm_certification` に移した．これらを直接importしているフォークは参照先を変更する．FK作業領域を再利用し，IKとMuJoCo予測の配列処理を削減した．
 - 制御受領通知と身体要求の照合で，整数と同値の真偽値・浮動小数や送信元等の上書きを拒否する．キーボードとXRの入力構造，ハンド開度，backend設定の型不正は `TypeError` で扱う．
 - 追従判定は `tracking`，tick記録の構築は `tick_records`，一括送信結果の照合は `backends.batch` が担当する．ローカルとCIで `bash scripts/check.sh` を共用する．

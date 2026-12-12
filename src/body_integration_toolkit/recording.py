@@ -11,6 +11,7 @@ import json
 import math
 import os
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, is_dataclass
 from pathlib import Path
 from queue import Queue
@@ -298,14 +299,23 @@ class SessionWriter:
         self._pending_image_bytes += size
         return owned
 
-    def _write_rgb(self, images: dict[str, np.ndarray]) -> None:
+    def _write_png(self, name: str, rgb: np.ndarray) -> None:
         from PIL import Image
 
-        for name, rgb in images.items():
-            destination = _image_location(self.path, name)
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            with destination.open("xb") as png:
-                Image.fromarray(rgb).save(png, format="PNG")
+        destination = _image_location(self.path, name)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with destination.open("xb") as png:
+            Image.fromarray(rgb).save(png, format="PNG", compress_level=1)
+
+    def _write_rgb(
+        self, images: dict[str, np.ndarray], encoders: ThreadPoolExecutor
+    ) -> None:
+        if len(images) == 1:
+            self._write_png(*next(iter(images.items())))
+        else:
+            # Only parallelize views of one tick. Propagate errors before publishing it.
+            for _ in encoders.map(self._write_png, images.keys(), images.values()):
+                pass
         with self._lock:
             self._pending_image_bytes -= sum(image.nbytes for image in images.values())
 
@@ -322,14 +332,19 @@ class SessionWriter:
 
     def _drain(self) -> None:
         try:
-            with (self.path / "records.jsonl").open("xb") as stream:
+            with (
+                (self.path / "records.jsonl").open("xb") as stream,
+                ThreadPoolExecutor(
+                    max_workers=3, thread_name_prefix="session-png"
+                ) as encoders,
+            ):
                 while not self._abort.is_set():
                     item = self._queue.get()
                     if item is None:
                         break
                     line, images = item
                     if images:
-                        self._write_rgb(images)
+                        self._write_rgb(images, encoders)
                     self._write_record(stream, line)
                     del item, images
                 os.fsync(stream.fileno())
