@@ -360,7 +360,7 @@ uv run --no-sync pytest
 ```sh
 uv sync --project tools/lerobot --locked
 uv run --frozen --no-sync ty check --project tools/lerobot --python tools/lerobot/.venv tools/lerobot
-uv run --project tools/lerobot --frozen --offline pytest -q tools/lerobot/tests
+uv run --project tools/lerobot --frozen --offline python -m pytest -q tools/lerobot/tests
 ```
 
 ### フォークでノードを追加する例

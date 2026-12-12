@@ -1,0 +1,7 @@
+{
+  "arm_ids": ["left_arm", "right_arm"],
+  "state": "pose",
+  "command_space": "tcp_pose_xyzw",
+  "fps": 50,
+  "max_age_ns": 20000000
+}

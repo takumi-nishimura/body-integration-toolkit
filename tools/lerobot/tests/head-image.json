@@ -1,0 +1,9 @@
+{
+  "arm_ids": ["right_arm", "left_arm"],
+  "state": "joint_positions",
+  "command_space": "joint_position_rad",
+  "joint_names": {"right_arm": ["wrist", "base"], "left_arm": ["wrist", "base"]},
+  "fps": 50,
+  "max_age_ns": 4000000,
+  "head_image_shape": [8, 12, 3]
+}

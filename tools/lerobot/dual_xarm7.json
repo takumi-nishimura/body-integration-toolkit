@@ -1,0 +1,11 @@
+{
+  "arm_ids": ["left_arm", "right_arm"],
+  "state": "joint_positions",
+  "command_space": "joint_position_rad",
+  "joint_names": {
+    "left_arm": ["joint1", "joint2", "joint3", "joint4", "joint5", "joint6", "joint7"],
+    "right_arm": ["joint1", "joint2", "joint3", "joint4", "joint5", "joint6", "joint7"]
+  },
+  "fps": 50,
+  "max_age_ns": 20000000
+}

@@ -8,8 +8,22 @@ __pycache__/
 # Session recordings and measurement artifacts (regenerable)
 runs/
 
-# Third-party checkouts
-tools/lerobot/
+# Keep only the local converter project, never its environment or datasets.
+tools/lerobot/*
+!tools/lerobot/README.md
+!tools/lerobot/pyproject.toml
+!tools/lerobot/uv.lock
+!tools/lerobot/convert.py
+!tools/lerobot/export_plan.py
+!tools/lerobot/research_metadata.py
+!tools/lerobot/minimal.json
+!tools/lerobot/mock.json
+!tools/lerobot/dual_xarm7.json
+!tools/lerobot/dual_xarm7_video.json
+!tools/lerobot/tests/
+tools/lerobot/tests/*
+!tools/lerobot/tests/test_*.py
+!tools/lerobot/tests/head-image.json
 
 # OS
 .DS_Store
