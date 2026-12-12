@@ -7,7 +7,6 @@ from time import monotonic_ns
 from typing import Any
 
 from ..contracts import Pose
-from .terminal import ParticipantTerminalRuntime
 from ..sources.pose_envelope import (
     RECEIVE_CLOCK_ID,
     ParticipantPoseAssembler,
@@ -17,6 +16,7 @@ from ..sources.pose_envelope import (
 )
 from ..workflow.trial import TRIAL_REQUEST_MESSAGE
 from .base import TeleopSample
+from .terminal import ParticipantTerminalRuntime
 
 _CONTROL_KEYS = {"ENTER", "N", "ESCAPE", "CLOSE"}
 
@@ -91,13 +91,13 @@ def teleop_sample_from_participant_input(
     raw_samples = payload.get("samples")
     raw_poses = payload.get("poses")
     if not isinstance(raw_samples, Mapping) or not isinstance(raw_poses, Mapping):
-        raise ValueError("participant_input needs samples and poses")
+        raise TypeError("participant_input needs samples and poses")
     poses: dict[str, Pose | None] = {}
     hand_targets: dict[str, Mapping[str, Any]] = {}
     sample_metadata: dict[str, dict[str, Any]] = {}
     for arm, raw_sample in raw_samples.items():
         if not isinstance(raw_sample, Mapping):
-            raise ValueError("participant_input sample records must be mappings")
+            raise TypeError("participant_input sample records must be mappings")
         if raw_sample.get("pose") != raw_poses.get(arm):
             raise ValueError("participant_input sample and pose payload differ")
         poses[arm] = _pose(raw_sample.get("pose"))
@@ -119,7 +119,7 @@ def teleop_sample_from_participant_input(
     events = []
     for raw in payload.get("key_events", []):
         if not isinstance(raw, Mapping):
-            raise ValueError("participant_input key events must be mappings")
+            raise TypeError("participant_input key events must be mappings")
         event = dict(raw)
         event.update(
             source_epoch=source_epoch,

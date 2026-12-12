@@ -49,9 +49,9 @@ def load_dataflow(path: Path) -> dict[str, Any]:
     """Load a dataflow YAML document and require its top-level node list."""
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
-        raise ValueError(f"dataflow YAML must contain a mapping: {path}")
+        raise TypeError(f"dataflow YAML must contain a mapping: {path}")
     if not isinstance(data.get("nodes"), list):
-        raise ValueError(f"dataflow YAML must contain a node list: {path}")
+        raise TypeError(f"dataflow YAML must contain a node list: {path}")
     return data
 
 
@@ -68,7 +68,7 @@ def dataflow_node(descriptor: Mapping[str, Any], node_id: str) -> dict[str, Any]
     """Return the unique node with *node_id* from a parsed dataflow mapping."""
     nodes = descriptor.get("nodes")
     if not isinstance(nodes, list):
-        raise ValueError("dataflow descriptor must contain a node list")
+        raise TypeError("dataflow descriptor must contain a node list")
     matches = [
         node for node in nodes if isinstance(node, dict) and node.get("id") == node_id
     ]
@@ -167,7 +167,7 @@ def _canonical_input(spec: Any, context: str) -> dict[str, Any]:
             raise TypeError(f"{context} keys must be strings")
         result[key] = copy.deepcopy(value)
     if not isinstance(result.get("source"), str):
-        raise ValueError(f"{context} must declare a string source")
+        raise TypeError(f"{context} must declare a string source")
     return result
 
 
@@ -218,7 +218,7 @@ def canonicalize_dataflow(
     """
     nodes = descriptor.get("nodes")
     if not isinstance(nodes, list):
-        raise ValueError("dataflow descriptor must contain a node list")
+        raise TypeError("dataflow descriptor must contain a node list")
     canonical_nodes = {}
     for node in nodes:
         if not isinstance(node, dict):

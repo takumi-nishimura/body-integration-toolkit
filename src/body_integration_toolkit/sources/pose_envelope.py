@@ -72,7 +72,7 @@ def _check_hand_target(arm: str, value: object) -> dict[str, Any]:
     payload = dict(value)
     opening = payload.get("opening_fraction")
     if not isinstance(opening, int | float) or isinstance(opening, bool):
-        raise ValueError(f"Hand target for {arm} needs a numeric opening_fraction")
+        raise TypeError(f"Hand target for {arm} needs a numeric opening_fraction")
     hand_target(float(opening), payload.get("intent", "hold"))  # type: ignore[arg-type]
     if payload.get("unit", HAND_OPENING_UNIT) != HAND_OPENING_UNIT:
         raise ValueError(f"Unsupported hand opening unit for {arm}")

@@ -26,7 +26,6 @@ from ..workflow.control import (
 )
 from ..workflow.control_receipt import control_receipt_for
 from ..workflow.dora_io import DoraInputMux
-from .correlation import FusionCorrelation
 from ..workflow.messages import require_envelope
 from ..workflow.recorder import (
     RecordRejected,
@@ -34,6 +33,7 @@ from ..workflow.recorder import (
     validate_record_receipt,
 )
 from .base import ControllerConfig
+from .correlation import FusionCorrelation
 from .registry import create_controller, resolve_controller_type
 
 __all__ = ["require_body_result", "run_controller_node", "validate_producers"]

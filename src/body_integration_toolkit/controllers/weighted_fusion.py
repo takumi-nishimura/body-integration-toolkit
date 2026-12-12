@@ -15,16 +15,16 @@ from threading import Lock
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from ..body_safety import RETRIABLE_REJECTION_REASONS
+from ..contracts import Pose
 from ..workflow.sample_alignment import (
     Endpoint,
     Sample,
     SampleHistory,
     relative_rotation,
 )
-from ..body_safety import RETRIABLE_REJECTION_REASONS
-from ..contracts import Pose
 
-__all__ = ["Decision", "Sample", "WEIGHTED_FUSION", "WeightedFusion"]
+__all__ = ["WEIGHTED_FUSION", "Decision", "Sample", "WeightedFusion"]
 
 WEIGHTED_FUSION = "weighted_fusion"
 
@@ -162,7 +162,7 @@ class WeightedFusion:
     modes = ("previous_target", "measured_pose")
 
     @classmethod
-    def from_config(cls, config) -> "WeightedFusion":
+    def from_config(cls, config) -> WeightedFusion:
         """Construct one per-target instance from a weighted-fusion configuration."""
         if config.controller_type != cls.controller_type:
             raise ValueError(

@@ -7,9 +7,9 @@ import pytest
 
 import body_integration_toolkit.workflow.trial as trial_module
 from body_integration_toolkit.scenario import Experiment
+from body_integration_toolkit.sources import ScriptedSource
 from body_integration_toolkit.workflow.alignment import WorkflowAligner
 from body_integration_toolkit.workflow.messages import WorkflowMessageError
-from body_integration_toolkit.sources import ScriptedSource
 from body_integration_toolkit.workflow.trial import trial_control_messages
 
 CONFIG = Path("configs/experiments/dual_xarm7_demo.yaml")

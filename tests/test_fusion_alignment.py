@@ -2,12 +2,12 @@ import math
 
 import pytest
 
+from body_integration_toolkit.contracts import Pose
 from body_integration_toolkit.workflow.sample_alignment import (
     Endpoint,
     Sample,
     SampleHistory,
 )
-from body_integration_toolkit.contracts import Pose
 
 
 def test_sample_rejects_unknown_availability_instead_of_using_capture_as_arrival():

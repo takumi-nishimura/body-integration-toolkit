@@ -11,8 +11,8 @@ import numpy as np
 import pytest
 
 from body_integration_toolkit.bodies.configuration import load_body
-from body_integration_toolkit.contracts import Pose
 from body_integration_toolkit.bodies.head_camera import HeadCameraRig
+from body_integration_toolkit.contracts import Pose
 from body_integration_toolkit.scenario import Experiment
 
 ROOT = Path(__file__).resolve().parents[1]

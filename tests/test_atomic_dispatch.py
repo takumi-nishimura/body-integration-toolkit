@@ -348,8 +348,8 @@ def test_runtime_batch_rejection_blocks_every_arm_and_hand_write():
 
 
 def test_send_batch_rpc_roundtrip_validates_correlation_and_preserves_receipts():
-    from body_integration_toolkit.workflow.body_server import WorkflowBodyServer
     from body_integration_toolkit.workflow.backend_client import RemoteBodyBackend
+    from body_integration_toolkit.workflow.body_server import WorkflowBodyServer
 
     ex, _episode = one_tick_experiment()
     local = MockBackend(ex.body.arms, clock_id=ex.session_clock_id, clock_epoch=0)
@@ -444,6 +444,7 @@ def test_xarm_batch_preparation_fails_closed_when_the_inspector_is_missing():
 def test_hand_only_bounded_default_inspects_stationary_arms_once_with_full_envelope():
     pytest.importorskip("mujoco")
     from dataclasses import replace
+
     from body_integration_toolkit.backends.sim.mujoco import MujocoBackend
     from body_integration_toolkit.backends.xarm_certification import inspect_xarm_batch
     from body_integration_toolkit.bodies.hand import trigger_input
@@ -1543,9 +1544,9 @@ def test_certified_rollout_failure_records_full_fallback_evidence():
             self.models.append(safety_config.gripper_motion_model)
             arms = {}
             for arm_id in targets:
-                joints = list(
+                joints = [
                     float(value) for value in mirror.data.qpos[mirror.arms[arm_id].qpos]
-                )
+                ]
                 joints[0] += 0.5
                 arms[arm_id] = {
                     "joint_positions": tuple(joints),
@@ -1609,6 +1610,7 @@ def test_certified_rollout_failure_records_full_fallback_evidence():
 
 def test_bounded_entry_uses_last_changed_target_and_surface_speed_budget():
     from dataclasses import replace
+
     from body_integration_toolkit.bodies.hand import trigger_input
     from tests.xarm_fixtures import (
         XARM7_ASSETS,
@@ -1653,6 +1655,7 @@ def test_short_bounded_flight_defers_hand_until_retry_and_long_flight_rejects(
     monkeypatch,
 ):
     from dataclasses import replace
+
     from body_integration_toolkit.bodies.hand import trigger_input
     from tests.xarm_fixtures import (
         XARM7_ASSETS,
@@ -1742,6 +1745,7 @@ def test_control_retries_deferred_hand_without_recording_a_write():
 
 def test_configured_surface_speed_can_tighten_the_per_geom_budget():
     from dataclasses import replace
+
     from tests.xarm_fixtures import (
         XARM7_ASSETS,
         XARM7_GRIPPER,
@@ -1766,6 +1770,7 @@ def test_configured_surface_speed_can_tighten_the_per_geom_budget():
 
 def test_slow_sweep_falls_back_despite_small_joint_speed_lower_bound():
     from dataclasses import replace
+
     from tests.xarm_fixtures import (
         XARM7_ASSETS,
         XARM7_GRIPPER,

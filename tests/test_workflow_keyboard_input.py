@@ -1,18 +1,18 @@
-from pathlib import Path
 import shutil
+from pathlib import Path
 
 import pytest
 
 from body_integration_toolkit.backends.mock import MockBackend
-from body_integration_toolkit.teleoperators.terminal import (
-    ParticipantTerminalRuntime,
-    load_participant_script,
-)
 from body_integration_toolkit.participants import ParticipantInputAssembler
 from body_integration_toolkit.provenance import capture_dora_dataflow, make_manifest
 from body_integration_toolkit.recording import SessionError
 from body_integration_toolkit.runtime import rearm_requested
 from body_integration_toolkit.scenario import Experiment
+from body_integration_toolkit.teleoperators.terminal import (
+    ParticipantTerminalRuntime,
+    load_participant_script,
+)
 from body_integration_toolkit.workflow.alignment import WorkflowAligner
 from body_integration_toolkit.workflow.control import WorkflowControlRunner
 from body_integration_toolkit.workflow.trial import LiveTrialDriver

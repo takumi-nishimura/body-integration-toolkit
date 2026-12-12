@@ -18,9 +18,9 @@ import mujoco
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from body_integration_toolkit.backends.xarm_model import XARM_STEP_NS
 from body_integration_toolkit.backends.xarm_geometry import _collision_geom
 from body_integration_toolkit.backends.xarm_ik import solve_xarm_tcp_ik
+from body_integration_toolkit.backends.xarm_model import XARM_STEP_NS
 from body_integration_toolkit.contracts import Pose
 from tests.xarm_fixtures import (
     XARM7_ASSETS,

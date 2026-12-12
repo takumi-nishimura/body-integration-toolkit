@@ -11,12 +11,7 @@ from pathlib import Path
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from .workflow.sample_alignment import Sample, resolve_sample_times
-from .capture import positive_capture_interval
-from .clocks import registry_from_config
 from .bodies.configuration import Body, load_body_config, read_body
-from .configuration import load_experiment_config
-from .contracts import Pose
 from .bodies.frames import (
     FrameContext,
     FrameError,
@@ -24,9 +19,14 @@ from .bodies.frames import (
     store_from_config,
     transform_pose,
 )
-from .geometry import compose, from_unity
 from .bodies.head_camera import HeadCameraRig
+from .capture import positive_capture_interval
+from .clocks import registry_from_config
+from .configuration import load_experiment_config
+from .contracts import Pose
+from .geometry import compose, from_unity
 from .recording import validate_metadata
+from .workflow.sample_alignment import Sample, resolve_sample_times
 
 
 def _positive_int(value: object, field: str) -> int:

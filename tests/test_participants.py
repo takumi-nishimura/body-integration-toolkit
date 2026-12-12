@@ -593,8 +593,8 @@ def test_input_assembler_preserves_the_receiver_time_observation_as_evidence():
 def test_arrival_age_makes_staleness_honest_across_a_tick_boundary():
     from body_integration_toolkit.contracts import Pose
     from body_integration_toolkit.controllers.weighted_fusion import (
-        WeightedFusion,
         Sample,
+        WeightedFusion,
     )
     from body_integration_toolkit.participants import ParticipantInputAssembler
 
@@ -642,8 +642,8 @@ def test_arrival_age_makes_staleness_honest_across_a_tick_boundary():
 def test_future_arrival_remains_causing_unavailable_input():
     from body_integration_toolkit.contracts import Pose
     from body_integration_toolkit.controllers.weighted_fusion import (
-        WeightedFusion,
         Sample,
+        WeightedFusion,
     )
 
     controller = WeightedFusion(

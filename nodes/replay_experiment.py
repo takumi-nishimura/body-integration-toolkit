@@ -5,8 +5,8 @@ from pathlib import Path
 
 from dora import Node
 
-from body_integration_toolkit.transport import arrow_packet
 from body_integration_toolkit.scenario import Experiment
+from body_integration_toolkit.transport import arrow_packet
 from body_integration_toolkit.workflow.control_receipt import require_control_receipt
 from body_integration_toolkit.workflow.dora_io import DoraInputMux
 from body_integration_toolkit.workflow.replay import (

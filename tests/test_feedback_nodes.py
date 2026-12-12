@@ -23,8 +23,8 @@ from body_integration_toolkit.feedback import (
     StereoPairError,
     XrRuntimeUnavailableError,
     feedback_ack_payload,
+    runner,
 )
-from body_integration_toolkit.feedback import runner
 from body_integration_toolkit.feedback.base import frame_digest
 from body_integration_toolkit.feedback.haptic import (
     HapticDeviceUnavailableError,

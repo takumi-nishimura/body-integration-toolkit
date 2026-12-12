@@ -7,7 +7,6 @@ from pathlib import Path
 from time import monotonic_ns
 from typing import Any
 
-from .terminal import load_participant_script
 from ..scenario import Experiment
 from ..sources import require_mocap_frame
 from ..sources.pose_envelope import ExperimentSampleMetadata
@@ -18,6 +17,7 @@ from ..workflow.messages import require_envelope
 from ..workflow.trial import CONTROL_MESSAGE
 from .keyboard import KeyboardTeleoperator, keyboard_teleoperator_producer
 from .mocap import MocapTeleoperator, mocap_teleoperator_producer
+from .terminal import load_participant_script
 from .xr_controller import (
     XrControllerConfig,
     XrControllerTeleoperator,

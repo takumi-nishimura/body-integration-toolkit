@@ -142,6 +142,7 @@ def test_closest_pair_distance_clearance_geoms_and_gripper_model_are_shown():
 def test_closest_pair_overlay_witness_points_use_the_named_live_geoms():
     mj = pytest.importorskip("mujoco")
     import numpy as np
+
     from body_integration_toolkit.teleoperators import teleop_window
 
     model = mj.MjModel.from_xml_string("""

@@ -490,6 +490,7 @@ class XArmHardwareBackend:
                     raise_or_note_cleanup(
                         [("stop after prepare failure", stop_exc)], exc
                     )
+                    raise exc from stop_exc
                 raise
         self._lifecycle.prepare(target_ids)
 

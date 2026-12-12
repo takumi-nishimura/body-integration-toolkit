@@ -1,19 +1,19 @@
 from dataclasses import asdict
-from types import SimpleNamespace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from body_integration_toolkit.contracts import Pose, SendResult
 from body_integration_toolkit.backends.mock import MockBackend
+from body_integration_toolkit.contracts import Pose, SendResult
 from body_integration_toolkit.recording import read_session
 from body_integration_toolkit.runtime import backend_lifecycle, run_session
 from body_integration_toolkit.scenario import Experiment, packets
+from body_integration_toolkit.sources import ScriptedSource
 from body_integration_toolkit.workflow.alignment import WorkflowAligner
 from body_integration_toolkit.workflow.backend_client import RemoteBodyBackend
 from body_integration_toolkit.workflow.body_server import WorkflowBodyServer
 from body_integration_toolkit.workflow.control import WorkflowControlRunner
-from body_integration_toolkit.sources import ScriptedSource
 from body_integration_toolkit.workflow.trial import trial_control_messages
 from tests.control_compare import first_control_difference
 

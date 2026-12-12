@@ -108,7 +108,7 @@ def xr_snapshot_to_sample(
         raise ValueError("XR available_time_ns must not precede receive_time_ns")
     raw_hands = snapshot.get("hands")
     if not isinstance(raw_hands, Mapping):
-        raise ValueError("An XR snapshot needs a hands mapping")
+        raise TypeError("An XR snapshot needs a hands mapping")
 
     poses: dict[str, Pose | None] = {}
     hands: dict[str, Mapping[str, Any]] = {}

@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 
+from body_integration_toolkit.backends.mock import MockBackend
 from body_integration_toolkit.contracts import Pose
 from body_integration_toolkit.controllers import (
     Controller,
@@ -16,9 +17,9 @@ from body_integration_toolkit.controllers import (
 )
 from body_integration_toolkit.controllers import runner as controller_runner
 from body_integration_toolkit.controllers.weighted_fusion import Sample
-from body_integration_toolkit.backends.mock import MockBackend
 from body_integration_toolkit.recording import SessionError
 from body_integration_toolkit.scenario import Experiment
+from body_integration_toolkit.sources import ScriptedSource
 from body_integration_toolkit.transport import arrow_packet
 from body_integration_toolkit.workflow.alignment import WorkflowAligner
 from body_integration_toolkit.workflow.backend_client import RemoteBackendError
@@ -31,7 +32,6 @@ from body_integration_toolkit.workflow.messages import (
     WorkflowMessageError,
     WorkflowShutdown,
 )
-from body_integration_toolkit.sources import ScriptedSource
 from body_integration_toolkit.workflow.recorder import RecordRejected, receipt_for
 from body_integration_toolkit.workflow.trial import trial_control_messages
 from tests.dataflow_helpers import write_short_dual_config

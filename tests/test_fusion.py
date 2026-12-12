@@ -9,8 +9,8 @@ import pytest
 from body_integration_toolkit.contracts import Pose
 from body_integration_toolkit.controllers.weighted_fusion import (
     Decision,
-    WeightedFusion,
     Sample,
+    WeightedFusion,
 )
 
 

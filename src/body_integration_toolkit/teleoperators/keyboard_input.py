@@ -9,9 +9,9 @@ from threading import Lock
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from ..workflow.sample_alignment import Sample
 from ..contracts import Pose
 from ..geometry import multiply
+from ..workflow.sample_alignment import Sample
 
 # Positive and negative keys for torso x (forward), y (left), and z (up).
 _BANKS = {"left_arm": ("WS", "AD", "EQ"), "right_arm": ("IK", "JL", "OU")}

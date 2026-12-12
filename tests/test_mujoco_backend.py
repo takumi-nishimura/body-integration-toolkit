@@ -16,6 +16,8 @@ from body_integration_toolkit.body_safety import (
 from body_integration_toolkit.contracts import Arm, ArmCommand, Pose
 from tests.xarm_fixtures import (
     XARM7_ASSETS as ASSETS,
+)
+from tests.xarm_fixtures import (
     dual_xarm7_arms,
     dual_xarm7_safety,
     prepared_mujoco_backend,

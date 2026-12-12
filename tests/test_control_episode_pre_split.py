@@ -12,12 +12,12 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 
-from body_integration_toolkit.contracts import Pose, SendResult
+from body_integration_toolkit.backends.mock import MockBackend
 from body_integration_toolkit.bodies.hand import (
     XARM_GRIPPER_OPENING_CONVENTION,
     XARM_GRIPPER_OPENING_UNIT,
 )
-from body_integration_toolkit.backends.mock import MockBackend
+from body_integration_toolkit.contracts import Pose, SendResult
 from body_integration_toolkit.runtime import ControlEpisode, backend_lifecycle
 from body_integration_toolkit.scenario import Experiment, frames
 from tests.control_compare import control_sequence, first_control_difference

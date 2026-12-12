@@ -92,7 +92,6 @@ def raise_or_note_cleanup(
 
 __all__ = [
     "BACKEND_METHODS",
-    "raise_or_note_cleanup",
     "LIFECYCLE_STATES",
     "BackendCapabilities",
     "BackendLifecycle",
@@ -102,4 +101,5 @@ __all__ = [
     "Pose",
     "SendResult",
     "conforms_to_body_backend",
+    "raise_or_note_cleanup",
 ]

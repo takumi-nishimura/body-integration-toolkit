@@ -9,12 +9,11 @@ from pathlib import Path
 import pytest
 import yaml
 
-from body_integration_toolkit.configuration import load_experiment_config
 from body_integration_toolkit.backends.mock import MockBackend
+from body_integration_toolkit.configuration import load_experiment_config
 from body_integration_toolkit.provenance import capture_dora_dataflow
 from body_integration_toolkit.recording import read_session
-from body_integration_toolkit.runtime import backend_lifecycle
-from body_integration_toolkit.runtime import run_session
+from body_integration_toolkit.runtime import backend_lifecycle, run_session
 from body_integration_toolkit.scenario import Experiment, packets
 from body_integration_toolkit.workflow.alignment import WorkflowAligner
 from body_integration_toolkit.workflow.control import WorkflowControlRunner

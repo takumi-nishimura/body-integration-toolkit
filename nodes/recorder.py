@@ -6,13 +6,14 @@ from uuid import uuid4
 
 from dora import Node
 
+from body_integration_toolkit.backends.registry import canonical_backend_kind
+from body_integration_toolkit.provenance import capture_dora_dataflow, make_manifest
+from body_integration_toolkit.scenario import Experiment
 from body_integration_toolkit.transport import (
     arrow_packet,
     decode_arrow_packet,
     decode_png,
 )
-from body_integration_toolkit.provenance import capture_dora_dataflow, make_manifest
-from body_integration_toolkit.scenario import Experiment
 from body_integration_toolkit.workflow.body_server import CAMERA_FRAME_MESSAGE
 from body_integration_toolkit.workflow.control import (
     CONTROL_MANIFEST_MESSAGE,
@@ -33,7 +34,6 @@ from body_integration_toolkit.workflow.replay import (
     canonical_replay_provenance,
     resolve_replay_session,
 )
-from body_integration_toolkit.backends.registry import canonical_backend_kind
 
 ROOT = Path(__file__).resolve().parents[1]
 RECORDED_BACKENDS = {
@@ -64,7 +64,7 @@ def main() -> None:
     backend_path = str(backend_node.get("path", ""))
     node_env = backend_node.get("env") or {}
     if not isinstance(node_env, dict):
-        raise ValueError("backend node env must be a mapping")
+        raise TypeError("backend node env must be a mapping")
     declared_kind = node_env.get("BIT_BACKEND_KIND")
     if declared_kind is not None:
         if not isinstance(declared_kind, str):

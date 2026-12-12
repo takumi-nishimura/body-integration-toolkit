@@ -12,14 +12,14 @@ import mujoco
 import numpy as np
 from PIL import Image, ImageDraw
 
-from body_integration_toolkit.backends.sim.mujoco import MujocoBackend
-from body_integration_toolkit.bodies.configuration import load_body
-from body_integration_toolkit.contracts import Pose
-from body_integration_toolkit.scenario import Experiment
 from body_integration_toolkit.backends.fixed_neck_generator import (
     flattened_neck_xml,
     solve_neck_pose,
 )
+from body_integration_toolkit.backends.sim.mujoco import MujocoBackend
+from body_integration_toolkit.bodies.configuration import load_body
+from body_integration_toolkit.contracts import Pose
+from body_integration_toolkit.scenario import Experiment
 
 # The MuJoCo wheel exports native bindings without Python type stubs.
 mj = cast(Any, mujoco)

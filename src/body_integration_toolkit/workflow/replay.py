@@ -476,7 +476,9 @@ class RecordedInputProducer:
 class CanonicalReplayEvidenceTracker:
     """Aggregate runtime trial/input provenance without blocking the recording path."""
 
-    _CONTROL_RECORD_TYPES = {"episode_start", "tick", "episode_end", "session_end"}
+    _CONTROL_RECORD_TYPES = frozenset(
+        ("episode_start", "tick", "episode_end", "session_end")
+    )
 
     def __init__(self, *, declared_source_session_id: str | None = None) -> None:
         self.declared_source_session_id = declared_source_session_id

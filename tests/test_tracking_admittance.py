@@ -5,8 +5,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from body_integration_toolkit.controllers.tracking_admittance import TrackingAdmittance
 from body_integration_toolkit.contracts import Pose
+from body_integration_toolkit.controllers.tracking_admittance import TrackingAdmittance
 from body_integration_toolkit.scenario import tracking_settings
 
 

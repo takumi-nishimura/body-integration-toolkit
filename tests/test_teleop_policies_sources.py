@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import importlib
 from pathlib import Path
+from typing import cast
 
 import pytest
-from typing import cast
 
 from body_integration_toolkit.contracts import Pose
 from body_integration_toolkit.policies import (
@@ -16,8 +16,8 @@ from body_integration_toolkit.policies import (
     policy_action_to_sample,
     policy_producer,
 )
-from body_integration_toolkit.scenario import Experiment, packets
 from body_integration_toolkit.runtime import run_session
+from body_integration_toolkit.scenario import Experiment, packets
 from body_integration_toolkit.sources import (
     PARTICIPANT_POSE_MESSAGE,
     MocapFrame,
@@ -629,7 +629,6 @@ def test_mocap_node_stamps_tick_and_frame_times_before_decoding(monkeypatch):
     class FakeProducer:
         def handle_control(self, control, *, tick_host_ns=None):
             control_stamps.append(tick_host_ns)
-            return None
 
     class FakeTeleop:
         def connect(self):

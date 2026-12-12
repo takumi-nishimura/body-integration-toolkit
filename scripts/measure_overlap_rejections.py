@@ -15,9 +15,9 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
-from collections import Counter
 from typing import Any, cast
 
 import mujoco
@@ -25,15 +25,14 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tests.xarm_fixtures import (  # noqa: E402
+from body_integration_toolkit.contracts import ArmCommand, Pose
+from tests.xarm_fixtures import (
     XARM7_ASSETS,
     XARM7_GRIPPER,
     dual_xarm7_arms,
     dual_xarm7_safety,
     prepared_mujoco_backend,
 )
-
-from body_integration_toolkit.contracts import ArmCommand, Pose  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 

@@ -12,7 +12,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from math import isfinite
 
-
 """Rejection reasons that describe operational boundaries rather than faults.
 
 A rejection carrying one of these reasons means "this motion cannot certify

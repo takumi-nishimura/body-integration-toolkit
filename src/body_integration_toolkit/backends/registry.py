@@ -164,11 +164,7 @@ def open_backend(
             camera_mounts=body.camera_mounts,
             frame_model=body.frame_model,
             collision_guard=xarm_collision_guard_from_options(options),
-            **(
-                {"batch_safety_config": getattr(body, "safety")}
-                if getattr(body, "safety", None) is not None
-                else {}
-            ),
+            batch_safety_config=body.safety,
         )
     _validate_mujoco_body(body)
     from .sim.mujoco import MujocoBackend
@@ -182,9 +178,5 @@ def open_backend(
         torso_frame=body.root_frame,
         clock_id=clock_id,
         clock_epoch=clock_epoch,
-        **(
-            {"batch_safety_config": getattr(body, "safety")}
-            if getattr(body, "safety", None) is not None
-            else {}
-        ),
+        batch_safety_config=body.safety,
     )

@@ -2,8 +2,6 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from body_integration_toolkit.clocks import ClockMapping, ClockRegistry
-from body_integration_toolkit.contracts import Pose
 from body_integration_toolkit.bodies.frames import (
     FrameError,
     FrameStore,
@@ -12,6 +10,8 @@ from body_integration_toolkit.bodies.frames import (
     transform_between,
     transform_pose,
 )
+from body_integration_toolkit.clocks import ClockMapping, ClockRegistry
+from body_integration_toolkit.contracts import Pose
 from body_integration_toolkit.geometry import compose
 
 Z90 = tuple(Rotation.from_euler("z", 90, degrees=True).as_quat())

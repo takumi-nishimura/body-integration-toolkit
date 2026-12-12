@@ -40,9 +40,12 @@ def main() -> None:
     try:
         while True:
             event = node.next(timeout=0.002)
-            if event is not None and not is_timeout_event(event):
-                if event["type"] in {"STOP", "ERROR", "INPUT_CLOSED"}:
-                    return
+            if (
+                event is not None
+                and not is_timeout_event(event)
+                and event["type"] in {"STOP", "ERROR", "INPUT_CLOSED"}
+            ):
+                return
             frame = source.poll()
             if frame is not None:
                 node.send_output(

@@ -7,9 +7,9 @@ from scipy.spatial.transform import Rotation
 
 from body_integration_toolkit.contracts import Pose
 from body_integration_toolkit.controllers.weighted_fusion import WeightedFusion
-from body_integration_toolkit.teleoperators.keyboard_input import KeyboardInput
 from body_integration_toolkit.runtime import samples_for_controller
 from body_integration_toolkit.scenario import retarget
+from body_integration_toolkit.teleoperators.keyboard_input import KeyboardInput
 
 LEFT, RIGHT = "left_arm", "right_arm"
 ARMS = (RIGHT, LEFT)

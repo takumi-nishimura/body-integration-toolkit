@@ -21,9 +21,9 @@ from body_integration_toolkit.backends.xarm_model import (
     XARM_GRIPPER_DRIVER_TRAVEL_RAD,
     XARM_STEP_NS,
 )
-from body_integration_toolkit.bodies.hand import trigger_input  # noqa: E402
-from body_integration_toolkit.contracts import ArmCommand, Pose  # noqa: E402
-from tests.xarm_fixtures import (  # noqa: E402
+from body_integration_toolkit.bodies.hand import trigger_input
+from body_integration_toolkit.contracts import ArmCommand, Pose
+from tests.xarm_fixtures import (
     XARM7_GRIPPER,
     dual_xarm7_arms,
     dual_xarm7_safety,

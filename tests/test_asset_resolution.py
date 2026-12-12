@@ -99,8 +99,8 @@ def test_legacy_arm_directory_resolves_to_the_same_model_bundle():
 
 def test_mujoco_backend_accepts_the_preresolved_asset_closure():
     pytest.importorskip("mujoco")
-    from body_integration_toolkit.bodies.assets import resolve_configured_body_assets
     from body_integration_toolkit.backends.sim.mujoco import MujocoBackend
+    from body_integration_toolkit.bodies.assets import resolve_configured_body_assets
 
     ex = Experiment.load(DUAL)
     resolved = resolve_configured_body_assets(MODELS, ex.body, ex.head_camera)

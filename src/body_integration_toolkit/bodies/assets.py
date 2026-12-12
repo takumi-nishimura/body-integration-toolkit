@@ -123,9 +123,7 @@ def resolve_body_assets(
     if selected_grippers:
         unsupported = selected_grippers - {XARM_GRIPPER_MODEL}
         if unsupported:
-            raise ValueError(
-                f"Unsupported xArm gripper model: {sorted(unsupported)[0]}"
-            )
+            raise ValueError(f"Unsupported xArm gripper model: {min(unsupported)}")
         gripper = _xml_asset(arm_dir / "hand.xml", "xArm gripper Menagerie model")
 
     mount_assets = {}

@@ -127,7 +127,7 @@ def open_backend(
         clock_id=clock_id,
         clock_epoch=clock_epoch,
         **(
-            {"batch_safety_config": getattr(ex.body, "safety")}
+            {"batch_safety_config": ex.body.safety}
             if getattr(ex.body, "safety", None) is not None
             else {}
         ),

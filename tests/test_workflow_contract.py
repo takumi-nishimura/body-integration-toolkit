@@ -1,12 +1,12 @@
 import pytest
 
 from body_integration_toolkit.scenario import Experiment, packets
+from body_integration_toolkit.sources import ScriptedSource
 from body_integration_toolkit.workflow.alignment import (
     WorkflowAligner,
     require_aligned_frame,
 )
 from body_integration_toolkit.workflow.messages import WorkflowMessageError
-from body_integration_toolkit.sources import ScriptedSource
 from body_integration_toolkit.workflow.trial import trial_control_messages
 
 ROOT_CONFIG = "configs/experiments/dual_xarm7_demo.yaml"

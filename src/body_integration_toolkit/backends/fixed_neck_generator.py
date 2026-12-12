@@ -246,10 +246,12 @@ def update_body_yaml(text: str, solution: NeckPoseSolution) -> str:
     camera_flow = "[" + ", ".join(_number(v) for v in solution.camera_position) + "]"
     text, camera_count = re.subn(
         r"(?m)^(\s*position: )\[[^\n]+\](\n\s*pitch_down_deg: )[^\n]+",
-        lambda match: match.group(1)
-        + camera_flow
-        + match.group(2)
-        + _number(solution.pitch_down_deg),
+        lambda match: (
+            match.group(1)
+            + camera_flow
+            + match.group(2)
+            + _number(solution.pitch_down_deg)
+        ),
         text,
     )
     if camera_count != 1:

@@ -5,17 +5,17 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from body_integration_toolkit.workflow.sample_alignment import resolve_sample_times
-from body_integration_toolkit.clocks import ClockMapping, ClockRegistry
 from body_integration_toolkit.bodies.configuration import resolve_body
-from body_integration_toolkit.contracts import Pose
 from body_integration_toolkit.bodies.frames import (
     FrameContext,
     FrameError,
     FrameStore,
     Transform,
 )
+from body_integration_toolkit.clocks import ClockMapping, ClockRegistry
+from body_integration_toolkit.contracts import Pose
 from body_integration_toolkit.scenario import Experiment, frames, retarget
+from body_integration_toolkit.workflow.sample_alignment import resolve_sample_times
 
 
 def registry():

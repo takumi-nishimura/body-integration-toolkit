@@ -9,8 +9,8 @@ from ..scenario import Experiment
 from ..transport import arrow_packet, decode_arrow_packet
 from ..workflow.messages import require_envelope
 from ..workflow.trial import CONTROL_MESSAGE
-from .lerobot import LeRobotParticipantPolicy, LeRobotPolicyConfig
 from .base import policy_producer
+from .lerobot import LeRobotParticipantPolicy, LeRobotPolicyConfig
 
 
 def policy_spec(ex: Experiment, participant: str) -> dict:

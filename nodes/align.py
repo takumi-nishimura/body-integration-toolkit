@@ -5,14 +5,14 @@ from pathlib import Path
 
 from dora import Node
 
+from body_integration_toolkit.scenario import Experiment
+from body_integration_toolkit.sources.pose_envelope import PARTICIPANT_POSE_MESSAGE
 from body_integration_toolkit.transport import (
     arrow_packet,
     decode_arrow_packet,
 )
-from body_integration_toolkit.scenario import Experiment
 from body_integration_toolkit.workflow.alignment import WorkflowAligner
 from body_integration_toolkit.workflow.messages import require_envelope
-from body_integration_toolkit.sources.pose_envelope import PARTICIPANT_POSE_MESSAGE
 from body_integration_toolkit.workflow.trial import CONTROL_MESSAGE
 
 ROOT = Path(__file__).resolve().parents[1]

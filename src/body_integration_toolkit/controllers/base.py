@@ -10,11 +10,11 @@ from ..contracts import Pose
 from .weighted_fusion import Decision, Sample
 
 __all__ = [
+    "DEFAULT_CONTROLLER_TYPE",
+    "DEFAULT_REFERENCE_MODE",
     "Controller",
     "ControllerConfig",
     "ControllerDecision",
-    "DEFAULT_CONTROLLER_TYPE",
-    "DEFAULT_REFERENCE_MODE",
     "Sample",
 ]
 

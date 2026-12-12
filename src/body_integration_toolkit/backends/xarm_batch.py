@@ -292,7 +292,7 @@ def _successful_ik_seeds(raw) -> dict[str, tuple[float, ...]]:
                 float(v) for v in (_field(entry, "joint_positions", ()) or ())
             )
         except Exception:  # noqa: BLE001 - malformed custom evidence provides no seed.
-            continue
+            values = ()
         if len(values) == 7 and np.all(np.isfinite(values)):
             seeds[arm_id] = values
     return seeds
@@ -547,7 +547,7 @@ def prepare_xarm_batch(
                 float(v) for v in (_field(entry, "joint_positions", ()) or ())
             )
             if not isinstance(reason, str) or not isinstance(batch_reason, str):
-                raise ValueError("invalid batch inspection reason")
+                raise TypeError("invalid batch inspection reason")
             reasons[arm_id] = reason
             arm_evidence[arm_id] = evidence
             joints[arm_id] = values

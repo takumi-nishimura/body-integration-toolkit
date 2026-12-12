@@ -9,6 +9,7 @@ from math import isfinite
 from pathlib import Path
 from time import monotonic_ns, sleep
 
+from ..backends.sim.mujoco import MujocoBackend
 from ..bodies.assets import ensure_body_assets
 from ..capture import (
     capture_head_views,
@@ -17,8 +18,6 @@ from ..capture import (
 )
 from ..contracts import BodyBackend
 from ..controllers.weighted_fusion import WeightedFusion
-from .keyboard_input import KeyboardInput
-from ..backends.sim.mujoco import MujocoBackend
 from ..provenance import controller_identity, make_manifest
 from ..runtime import (
     ControlEpisode,
@@ -27,13 +26,14 @@ from ..runtime import (
     recorded_control_session,
 )
 from ..scenario import Experiment, SyntheticInput
-from .teleop_window import TeleopWindow
 from ..trials import (
     TRIAL_BOUNDARY,
     episode_end_record,
     episode_summary,
     session_end_record,
 )
+from .keyboard_input import KeyboardInput
+from .teleop_window import TeleopWindow
 
 
 class _KeyboardClock:

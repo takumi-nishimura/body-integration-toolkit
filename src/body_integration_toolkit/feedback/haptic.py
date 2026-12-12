@@ -39,11 +39,11 @@ class HapticDeviceUnavailableError(FeedbackError):
 
 
 def _real(value: object, name: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        raise ValueError(f"{name} must be a real number")
-    if not isfinite(value):
-        raise ValueError(f"{name} must be finite")
-    return float(value)
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        if not isfinite(value):
+            raise ValueError(f"{name} must be finite")
+        return float(value)
+    raise ValueError(f"{name} must be a real number")
 
 
 def _structured_value(value: object, name: str) -> Any:
