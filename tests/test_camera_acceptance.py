@@ -23,21 +23,28 @@ def test_standard_cli_multi_episode_rgb_session_converts_to_three_verified_mp4s(
         "body": str(ROOT / "configs/bodies/dual_xarm7.yaml"),
         "period_ns": 20_000_000,
         "ticks_per_episode": 11,
-        "control": {
+        "controller": {
+            "type": "weighted_fusion",
             "mode": "previous_target",
             "max_age_ns": 40_000_000,
             "max_interval_ns": 60_000_000,
             "max_rotation_rad": 0.2,
             "max_step_m": 0.008,
         },
-        "inputs": {
+        "participants": {
             "A": {
-                "translation_m": [0.02, 0, 0.005],
-                "rotation_vector_rad": [0, 0.04, 0],
+                "source": {
+                    "type": "scripted",
+                    "translation_m": [0.02, 0, 0.005],
+                    "rotation_vector_rad": [0, 0.04, 0],
+                },
             },
             "B": {
-                "translation_m": [0.005, -0.01, 0.02],
-                "rotation_vector_rad": [0, 0, -0.04],
+                "source": {
+                    "type": "scripted",
+                    "translation_m": [0.005, -0.01, 0.02],
+                    "rotation_vector_rad": [0, 0, -0.04],
+                },
             },
         },
         "episodes": [
@@ -77,7 +84,7 @@ def test_standard_cli_multi_episode_rgb_session_converts_to_three_verified_mp4s(
         cwd=ROOT,
         check=True,
         text=True,
-        capture_output=True,
+        stdout=subprocess.PIPE,
     )
     summary = json.loads(record.stdout)
     assert (summary["episodes"], summary["ticks"], summary["rgb_sets"]) == (2, 22, 12)
@@ -102,7 +109,7 @@ def test_standard_cli_multi_episode_rgb_session_converts_to_three_verified_mp4s(
         cwd=ROOT,
         check=True,
         text=True,
-        capture_output=True,
+        stdout=subprocess.PIPE,
     )
     validation = json.loads(convert.stdout)
     assert validation == {"episodes": 2, "frames": 6, "cpu_batch_size": 6}
@@ -177,6 +184,6 @@ print("loader-ok")
         cwd=ROOT,
         check=True,
         text=True,
-        capture_output=True,
+        stdout=subprocess.PIPE,
     )
     assert "loader-ok" in loaded.stdout
