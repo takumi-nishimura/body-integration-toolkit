@@ -413,3 +413,66 @@ def test_old_complete_receipt_without_artifact_hashes_still_reads(tmp_path):
     manifest, records = read_session(session)
     assert manifest == old_manifest
     assert [r["type"] for r in records] == ["episode_start", "episode_end"]
+
+
+def test_pending_capture_failure_cannot_publish_a_tick(tmp_path):
+    from concurrent.futures import Future
+
+    from body_integration_toolkit.recording import PendingRGB
+
+    result = Future()
+    directory = tmp_path / "async"
+    with (
+        pytest.raises(SessionError, match="render failed"),
+        SessionWriter(directory, MANIFEST) as writer,
+    ):
+        writer.append(START)
+        writer.append(
+            {
+                "type": "tick",
+                "episode_id": "e1",
+                "camera_frames": {"left": {"path": "left.png"}},
+            },
+            rgb_images=PendingRGB(3, result),
+        )
+        writer.append(END)
+        result.set_exception(RuntimeError("render failed"))
+    assert status(directory)["status"] == "invalid"
+    assert json.loads((directory / "records.jsonl").read_bytes()) == START
+
+
+def test_pending_capture_reserves_bytes_until_written(tmp_path):
+    from concurrent.futures import Future
+
+    import numpy as np
+
+    from body_integration_toolkit.recording import PendingRGB
+
+    pytest.importorskip("PIL.Image")
+    result = Future()
+    directory = tmp_path / "pending"
+    row = {
+        "type": "tick",
+        "episode_id": "e1",
+        "camera_frames": {"left": {"path": "left.png"}},
+    }
+    with SessionWriter(directory, MANIFEST, max_pending_image_bytes=3) as writer:
+        writer.append(START)
+        writer.append(row, rgb_images=PendingRGB(3, result))
+        writer.append(END)
+        assert not (directory / "left.png").exists()
+        result.set_result(({"left": np.zeros((1, 1, 3), dtype=np.uint8)}, 10, 20))
+    assert read_session(directory)[1] == [
+        START,
+        {**row, "host_render_interval_ns": [10, 20]},
+        END,
+    ]
+
+    with (
+        pytest.raises(SessionError, match="byte budget"),
+        SessionWriter(
+            tmp_path / "overflow", MANIFEST, max_pending_image_bytes=2
+        ) as writer,
+    ):
+        writer.append(START)
+        writer.append(row, rgb_images=PendingRGB(3, Future()))

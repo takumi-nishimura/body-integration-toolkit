@@ -11,8 +11,8 @@ import json
 import math
 import os
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, is_dataclass
+from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import asdict, dataclass, is_dataclass
 from pathlib import Path
 from queue import Queue
 from threading import Event, Lock, Thread
@@ -22,6 +22,14 @@ from typing import BinaryIO, Self
 import numpy as np
 
 _FORMAT = "body-integration-session/1"
+
+
+@dataclass(frozen=True)
+class PendingRGB:
+    """Reserved RGB bytes and exclusive ownership of a renderer result."""
+
+    nbytes: int
+    result: Future[tuple[dict[str, np.ndarray], int, int]]
 
 
 class SessionError(RuntimeError):
@@ -178,8 +186,8 @@ class SessionWriter:
         self._pending_image_bytes = 0
         self._timeout = drain_timeout_s
         # One extra slot guarantees that close can always enqueue the sentinel.
-        self._queue: Queue[tuple[bytes, dict[str, np.ndarray]] | None] = Queue(
-            queue_capacity + 1
+        self._queue: Queue[tuple[bytes, dict[str, np.ndarray] | PendingRGB] | None] = (
+            Queue(queue_capacity + 1)
         )
         self._lock = Lock()
         self._abort = Event()
@@ -220,7 +228,10 @@ class SessionWriter:
         return self
 
     def append(
-        self, record: dict, *, rgb_images: dict[str, np.ndarray] | None = None
+        self,
+        record: dict,
+        *,
+        rgb_images: dict[str, np.ndarray] | PendingRGB | None = None,
     ) -> None:
         """Own a copy of the record and any RGB arrays keyed by its camera IDs."""
         with self._lock:
@@ -248,7 +259,11 @@ class SessionWriter:
                 line = _encode(record)
                 if len(line) > self._max_bytes:
                     raise ValueError("Record exceeds max_record_bytes")
-                images = self._copy_rgb(record, rgb_images) if rgb_images else {}
+                if isinstance(rgb_images, PendingRGB):
+                    self._reserve_rgb(rgb_images.nbytes)
+                    images = rgb_images
+                else:
+                    images = self._copy_rgb(record, rgb_images) if rgb_images else {}
                 self._queue.put_nowait((line, images))
             except Exception as exc:
                 self._failure = str(exc)
@@ -275,9 +290,13 @@ class SessionWriter:
             }
         )
 
-    def _copy_rgb(
-        self, record: dict, rgb: dict[str, np.ndarray]
-    ) -> dict[str, np.ndarray]:
+    def _reserve_rgb(self, size: int) -> None:
+        if size <= 0 or self._pending_image_bytes + size > self._image_limit:
+            raise ValueError("Required images exceed the recording byte budget")
+        self._pending_image_bytes += size
+
+    @staticmethod
+    def _rgb_paths(record: dict, rgb: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
         frames = record.get("camera_frames", {})
         if set(frames) != set(rgb):
             raise ValueError("RGB data must match the referenced camera frames")
@@ -292,12 +311,28 @@ class SessionWriter:
             for image in by_path.values()
         ):
             raise ValueError("Expected nonempty H x W x 3 RGB uint8 images")
-        size = sum(image.nbytes for image in by_path.values())
-        if self._pending_image_bytes + size > self._image_limit:
-            raise ValueError("Required images exceed the recording byte budget")
-        owned = {name: image.copy(order="C") for name, image in by_path.items()}
-        self._pending_image_bytes += size
-        return owned
+        return by_path
+
+    def _copy_rgb(
+        self, record: dict, rgb: dict[str, np.ndarray]
+    ) -> dict[str, np.ndarray]:
+        by_path = self._rgb_paths(record, rgb)
+        self._reserve_rgb(sum(image.nbytes for image in by_path.values()))
+        return {name: image.copy(order="C") for name, image in by_path.items()}
+
+    def _resolve_rgb(
+        self, line: bytes, pending: PendingRGB
+    ) -> tuple[bytes, dict[str, np.ndarray]]:
+        rgb, start, end = pending.result.result()
+        record = _object(line)
+        images = self._rgb_paths(record, rgb)
+        if sum(image.nbytes for image in images.values()) != pending.nbytes:
+            raise ValueError("Rendered images differ from reserved RGB size")
+        record["host_render_interval_ns"] = [start, end]
+        line = _encode(record)
+        if len(line) > self._max_bytes:
+            raise ValueError("Record exceeds max_record_bytes")
+        return line, images
 
     def _write_png(self, name: str, rgb: np.ndarray) -> None:
         from PIL import Image
@@ -343,6 +378,8 @@ class SessionWriter:
                     if item is None:
                         break
                     line, images = item
+                    if isinstance(images, PendingRGB):
+                        line, images = self._resolve_rgb(line, images)
                     if images:
                         self._write_rgb(images, encoders)
                     self._write_record(stream, line)
