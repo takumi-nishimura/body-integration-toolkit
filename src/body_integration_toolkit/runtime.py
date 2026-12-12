@@ -2,19 +2,21 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Generator, Iterable, Mapping
+from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
 from time import monotonic_ns, sleep
-from typing import Any, cast
+from typing import Any
 
 import numpy as np
-from scipy.spatial.transform import Rotation
 
 from .backends.base import raise_or_note_cleanup
-from .body_safety import RETRIABLE_REJECTION_REASONS
-from .backends.batch import control_exception_payload, restore_control_interrupt
+from .backends.batch import (
+    control_exception_payload,
+    correlate_batch_results,
+    restore_control_interrupt,
+)
 from .backends.mock import MockBackend
 from .bodies.assets import BodyAssets, ensure_body_assets
 from .bodies.hand import (
@@ -22,6 +24,7 @@ from .bodies.hand import (
     XARM_GRIPPER_OPENING_UNIT,
     trigger_input,
 )
+from .body_safety import RETRIABLE_REJECTION_REASONS
 from .capture import capture_head_views, capture_manifest, configured_capture_every
 from .contracts import (
     ArmCommand,
@@ -30,7 +33,6 @@ from .contracts import (
     BodyBackend,
     BodyState,
     Pose,
-    SendResult,
 )
 from .controllers.base import Controller
 from .controllers.operation_feel import OperationFeelConfig, OperationFeelShaper
@@ -39,13 +41,21 @@ from .controllers.weighted_fusion import Decision, Sample, WeightedFusion
 from .provenance import DataflowCapture, controller_identity, make_manifest
 from .recording import SessionError, SessionWriter
 from .scenario import Experiment, retarget
+from .tick_records import (
+    build_tick_record,
+    hand_result_payload,
+    legacy_command,
+    not_sent,
+    send_payload,
+    state_fields,
+)
+from .tracking import measurement_status, tracking_payload, tracking_violation
 from .trials import (
     TRIAL_BOUNDARY,
     episode_end_record,
     episode_summary,
     session_end_record,
 )
-
 
 _TRACKING_ADMITTANCE_EXIT_HOLD_NS = 100_000_000
 _TRACKING_ADMITTANCE_PROGRESS_TIMEOUT_NS = 200_000_000
@@ -337,177 +347,6 @@ def _fault_from_payload(
     }
 
 
-def _measurement_status(
-    state: BodyState | None,
-    reference_ns: int,
-    clock_id: str,
-    clock_epoch: int,
-    limits: dict,
-) -> dict:
-    result = {
-        "status": "ok",
-        "reason": "",
-        "fresh": True,
-        "age_ns": None,
-        "observed_time_ns": None,
-        "available_time_ns": None,
-        "clock_id": None,
-        "clock_epoch": None,
-    }
-    if state is None:
-        result.update(status="missing", reason="missing_measurement", fresh=False)
-        return result
-    result.update(
-        observed_time_ns=state.observed_time_ns,
-        available_time_ns=state.available_time_ns,
-        clock_id=state.clock_id,
-        clock_epoch=state.clock_epoch,
-    )
-    if state.validity != "valid":
-        result.update(
-            status="invalid",
-            reason=state.reason or "invalid_measurement",
-            fresh=False,
-        )
-    elif state.origin not in {"measured", "simulated_measurement"}:
-        result.update(
-            status="invalid_origin",
-            reason="measurement_origin_invalid",
-            fresh=False,
-        )
-    elif state.observed_time_ns is None or state.available_time_ns is None:
-        result.update(
-            status="unknown_time", reason="measurement_time_unknown", fresh=False
-        )
-    elif not state.clock_id:
-        result.update(
-            status="unknown_clock", reason="measurement_clock_unknown", fresh=False
-        )
-    elif state.clock_id != clock_id:
-        result.update(
-            status="foreign_clock", reason="foreign_measurement_clock", fresh=False
-        )
-    elif state.clock_epoch is None:
-        result.update(
-            status="unknown_epoch", reason="measurement_epoch_unknown", fresh=False
-        )
-    elif state.clock_epoch != clock_epoch:
-        result.update(
-            status="epoch_mismatch", reason="measurement_epoch_mismatch", fresh=False
-        )
-    elif state.observed_time_ns > reference_ns:
-        result.update(status="future", reason="future_measurement", fresh=False)
-    elif state.available_time_ns > reference_ns:
-        result.update(
-            status="not_yet_available",
-            reason="measurement_not_yet_available",
-            fresh=False,
-        )
-    else:
-        age = reference_ns - state.observed_time_ns
-        result["age_ns"] = age
-        if age > limits["max_measurement_age_ns"]:
-            result.update(status="stale", reason="stale_measurement", fresh=False)
-    return result
-
-
-def _pose_error(reference: Pose, measured: Pose) -> tuple[float, float]:
-    position = float(
-        np.linalg.norm(np.asarray(measured.position) - np.asarray(reference.position))
-    )
-    rotation = cast(
-        Rotation,
-        Rotation.from_quat(measured.quaternion_xyzw)
-        * Rotation.from_quat(reference.quaternion_xyzw).inv(),
-    )
-    return position, float(rotation.magnitude())
-
-
-def _tracking_payload(
-    status: dict,
-    reference: Pose | None,
-    reference_command_id: int | None,
-    measured: BodyState | None,
-    limits: dict,
-) -> dict:
-    payload = {
-        **status,
-        "reference_command_id": reference_command_id,
-        "position_error_m": None,
-        "orientation_error_rad": None,
-        "max_position_error_m": limits["max_position_error_m"],
-        "max_orientation_error_rad": limits["max_orientation_error_rad"],
-    }
-    if reference is not None and measured is not None and status["fresh"]:
-        position, orientation = _pose_error(reference, measured.pose)
-        payload.update(
-            position_error_m=position,
-            orientation_error_rad=orientation,
-        )
-    return payload
-
-
-def _tracking_violation(tracking: dict) -> str:
-    position = tracking["position_error_m"]
-    orientation = tracking["orientation_error_rad"]
-    if position is not None and position > tracking["max_position_error_m"]:
-        return "tracking_position_error"
-    if orientation is not None and orientation > tracking["max_orientation_error_rad"]:
-        return "tracking_orientation_error"
-    return ""
-
-
-def _not_sent(frame: dict, arm: str, reason: str, command_id: int | None) -> dict:
-    return {
-        "command_id": command_id,
-        "target_id": arm,
-        "attempt_tick": frame["tick"],
-        "time_ns": frame["time_ns"],
-        "decision_ns": frame["decision_ns"],
-        "attempted": False,
-        "outcome": "not_sent",
-        "reason": reason,
-        "accepted_target": None,
-        "command_space": None,
-        "sent_values": None,
-        "sent_time_ns": None,
-        "exception": None,
-    }
-
-
-def _send_payload(
-    frame: dict,
-    arm: str,
-    command_id: int,
-    result: SendResult | None,
-    outcome: str,
-    reason: str,
-    exception: Mapping | None,
-    *,
-    attempted: bool = True,
-) -> dict:
-    fields = asdict(result) if result is not None else {}
-    accepted = fields.get("accepted_target")
-    payload = {
-        "command_id": command_id,
-        "target_id": arm,
-        "attempt_tick": frame["tick"],
-        "time_ns": frame["time_ns"],
-        "decision_ns": frame["decision_ns"],
-        "attempted": attempted,
-        "outcome": outcome,
-        "reason": reason,
-        "accepted_target": accepted,
-        "command_space": fields.get("command_space"),
-        "sent_values": fields.get("sent_values"),
-        "sent_time_ns": frame["decision_ns"] if outcome == "accepted" else None,
-        "exception": exception,
-    }
-    if fields.get("evidence"):
-        payload["evidence"] = fields["evidence"]
-    return payload
-
-
 def _hand_request(
     samples: dict,
     arm: str,
@@ -571,70 +410,11 @@ def _hand_request(
     }, None
 
 
-def _hand_result_payload(
-    frame: dict,
-    arm: str,
-    result,
-    outcome: str,
-    reason: str,
-    exception: dict | None = None,
-) -> dict:
-    fields = asdict(result) if result is not None else {}
-    return {
-        "target_id": arm,
-        "attempt_tick": frame["tick"],
-        "time_ns": frame["time_ns"],
-        "decision_ns": frame["decision_ns"],
-        "attempted": result is not None or outcome != "not_sent",
-        "outcome": outcome,
-        "reason": reason,
-        "command_space": fields.get("command_space"),
-        "sent_values": fields.get("sent_values"),
-        "actuator_space": fields.get("actuator_space"),
-        "actuator_values": fields.get("actuator_values"),
-        "sent_time_ns": frame["decision_ns"] if outcome == "accepted" else None,
-        **(
-            {"retry_at_physics_ns": result.retry_at_physics_ns}
-            if outcome == "deferred"
-            else {}
-        ),
-        "exception": exception,
-    }
-
-
 def _hand_states(body: BodyBackend) -> dict:
     observer = getattr(body, "observe_hands", None)
     if not callable(observer):
         return {}
     return observer()
-
-
-def _legacy_command(result: dict) -> dict | None:
-    if not result["attempted"] or result["outcome"] == "unknown":
-        return None
-    return {
-        key: result[key]
-        for key in (
-            "accepted_target",
-            "command_space",
-            "sent_values",
-            "reason",
-            "command_id",
-            "sent_time_ns",
-            "outcome",
-            "target_id",
-            "attempt_tick",
-        )
-    }
-
-
-def _state_fields(state: BodyState | None) -> dict:
-    return {
-        "observed": asdict(state) if state is not None else None,
-        "observed_time_ns": state.observed_time_ns if state is not None else None,
-        "available_time_ns": state.available_time_ns if state is not None else None,
-        "clock_id": state.clock_id if state is not None else None,
-    }
 
 
 class ControlEpisode:
@@ -756,36 +536,6 @@ class ControlEpisode:
         self._accepted_targets.pop(arm, None)
         self._accepted_command_ids.pop(arm, None)
 
-    @staticmethod
-    def _build_tick_record(
-        frame: dict,
-        mapped: dict,
-        targets: dict[str, dict],
-        hands: dict[str, dict],
-        received_ns: int,
-        finish_ns: int,
-        host_send_intervals: dict[str, list[int]],
-        fault: dict | None,
-        backend_lifecycle_state: str,
-    ) -> dict:
-        record_frame = {
-            key: value for key, value in frame.items() if key != "mapped_samples"
-        }
-        record = {
-            **record_frame,
-            "raw_inputs": frame["samples"],
-            "samples": mapped,
-            "targets": targets,
-            "host_receive_ns": received_ns,
-            "host_finish_ns": finish_ns,
-            "host_send_intervals_ns": host_send_intervals,
-            "control_fault": fault,
-            "backend_lifecycle_state": backend_lifecycle_state,
-        }
-        if hands:
-            record["hands"] = hands
-        return record
-
     def _accumulate_tick_results(self, targets: dict[str, dict]) -> None:
         values = targets.values()
         self.hold_ticks += int(
@@ -837,7 +587,7 @@ class ControlEpisode:
         deferred_holds: list[tuple[str, str]],
     ) -> tuple[Decision | None, dict, dict | None]:
         decision = None
-        result = _not_sent(frame, arm, "control_fault", None)
+        result = not_sent(frame, arm, "control_fault", None)
         fault: dict | None = None
         try:
             decision = decide(
@@ -856,7 +606,7 @@ class ControlEpisode:
         else:
             if self._decision_observer is not None:
                 self._decision_observer(frame, arm, decision)
-            result = _not_sent(
+            result = not_sent(
                 frame,
                 arm,
                 decision.reason or decision.status.lower(),
@@ -891,7 +641,7 @@ class ControlEpisode:
         deferred_holds: list[tuple[str, str]],
     ) -> tuple[dict, dict | None, tuple[str, Controller, Decision] | None]:
         fault: dict | None = None
-        measurement = _measurement_status(
+        measurement = measurement_status(
             state,
             frame["decision_ns"],
             self._clock_id,
@@ -906,7 +656,7 @@ class ControlEpisode:
 
         reference = self._accepted_targets.get(arm)
         reference_id = self._accepted_command_ids.get(arm)
-        tracking = _tracking_payload(
+        tracking = tracking_payload(
             measurement,
             reference,
             reference_id,
@@ -919,7 +669,7 @@ class ControlEpisode:
             if not measurement["fresh"]:
                 reason = measurement["reason"]
             else:
-                reason = _tracking_violation(tracking)
+                reason = tracking_violation(tracking)
                 if (
                     not reason
                     and state is not None
@@ -942,7 +692,7 @@ class ControlEpisode:
                     )
         hold_before = self._hold_reasons.get(arm, "")
         decision = None
-        result = _not_sent(frame, arm, "control_fault", None)
+        result = not_sent(frame, arm, "control_fault", None)
         if fault is None:
             decision, result, fault = self._decide_arm(
                 frame,
@@ -968,9 +718,9 @@ class ControlEpisode:
             "controller_hold_before": hold_before,
         }
         target = {
-            **_state_fields(state),
+            **state_fields(state),
             "decision": asdict(decision) if decision is not None else None,
-            "command": _legacy_command(result),
+            "command": legacy_command(result),
             "command_result": result,
             "tracking": tracking,
             "lifecycle": lifecycle,
@@ -995,7 +745,7 @@ class ControlEpisode:
             if command_id is None:
                 continue
             controller.acknowledge(command_id, None, outcome="not_sent", reason=reason)
-            targets[arm]["command_result"] = _not_sent(frame, arm, reason, command_id)
+            targets[arm]["command_result"] = not_sent(frame, arm, reason, command_id)
 
     def _batch_arm_fault(
         self,
@@ -1031,7 +781,7 @@ class ControlEpisode:
                 reason=payload["type"],
             )
             self._target_states[arm] = "FAULT"
-            targets[arm]["command_result"] = _send_payload(
+            targets[arm]["command_result"] = send_payload(
                 frame,
                 arm,
                 command.command_id,
@@ -1041,7 +791,7 @@ class ControlEpisode:
                 payload,
                 attempted=True,
             )
-            targets[arm]["command"] = _legacy_command(targets[arm]["command_result"])
+            targets[arm]["command"] = legacy_command(targets[arm]["command_result"])
         return self._declare_fault(body, _fault("send_batch", exc, frame, None), fault)
 
     def _submit_candidate_batch(
@@ -1102,7 +852,7 @@ class ControlEpisode:
                 outcome="not_sent",
                 reason=reason,
             )
-            targets[arm]["command_result"] = _not_sent(
+            targets[arm]["command_result"] = not_sent(
                 frame, arm, reason, decision.command_id
             )
             hold_fault = self._mark_hold(body, arm, f"send_not_sent:{reason}")
@@ -1197,21 +947,7 @@ class ControlEpisode:
             )
 
         try:
-            if not isinstance(batch, BatchSendResult):
-                raise TypeError("send_batch must return a BatchSendResult")
-            by_target = batch.by_target()
-            expected = {command.target_id for command in commands}
-            if set(by_target) != expected:
-                raise ValueError("send_batch result target coverage mismatch")
-            for command in commands:
-                result = by_target[command.target_id]
-                if result.command_id != command.command_id:
-                    raise ValueError("send_batch command_id correlation mismatch")
-            if not batch.write_authorized and any(
-                result.attempted or result.outcome == "accepted"
-                for result in batch.results
-            ):
-                raise ValueError("unauthorized batch cannot contain an attempted write")
+            by_target = correlate_batch_results(commands, batch)
         except BaseException as exc:  # noqa: BLE001
             return False, self._batch_transport_failure(
                 frame,
@@ -1224,7 +960,6 @@ class ControlEpisode:
             )
 
         assert batch is not None
-        by_target = batch.by_target()
         holds: list[tuple[str, str]] = []
         unknown_faults: list[tuple[str, ArmCommandResult]] = []
         for command in commands:
@@ -1262,7 +997,7 @@ class ControlEpisode:
                 outcome=result.outcome,
                 reason=reason,
             )
-            targets[arm]["command_result"] = _send_payload(
+            targets[arm]["command_result"] = send_payload(
                 frame,
                 arm,
                 command.command_id,
@@ -1272,7 +1007,7 @@ class ControlEpisode:
                 result.exception,
                 attempted=result.attempted,
             )
-            targets[arm]["command"] = _legacy_command(targets[arm]["command_result"])
+            targets[arm]["command"] = legacy_command(targets[arm]["command_result"])
             if result.outcome == "accepted":
                 assert accepted is not None
                 self._accepted_targets[arm] = accepted
@@ -1349,10 +1084,10 @@ class ControlEpisode:
         self, frame: dict, arm: str, reason: str, body: BodyBackend
     ) -> dict:
         return {
-            **_state_fields(None),
+            **state_fields(None),
             "decision": None,
             "command": None,
-            "command_result": _not_sent(frame, arm, reason, None),
+            "command_result": not_sent(frame, arm, reason, None),
             "tracking": {"status": "missing", "reason": reason, "fresh": False},
             "lifecycle": {
                 "state_before": self._target_states[arm],
@@ -1537,7 +1272,7 @@ class ControlEpisode:
                         sent = sender(arm, trigger_input(opening))
                     except BaseException as exc:  # noqa: BLE001
                         exception = {"type": type(exc).__name__, "message": str(exc)}
-                        result_payload = _hand_result_payload(
+                        result_payload = hand_result_payload(
                             frame, arm, None, "unknown", exception["type"], exception
                         )
                         fault = self._declare_fault(
@@ -1551,7 +1286,7 @@ class ControlEpisode:
                         )
                         if sent.retry_at_physics_ns is not None:
                             outcome = "deferred"
-                        result_payload = _hand_result_payload(
+                        result_payload = hand_result_payload(
                             frame, arm, sent, outcome, sent.reason
                         )
                 elif fault is None:
@@ -1630,7 +1365,7 @@ class ControlEpisode:
                 target = targets[arm]
                 target["after"] = asdict(state)
                 target["after_time_ns"] = state.observed_time_ns
-                after_measurement = _measurement_status(
+                after_measurement = measurement_status(
                     state,
                     frame["time_ns"] + self._period,
                     self._clock_id,
@@ -1638,7 +1373,7 @@ class ControlEpisode:
                     self._tracking,
                 )
                 reference = self._accepted_targets.get(arm)
-                after_tracking = _tracking_payload(
+                after_tracking = tracking_payload(
                     after_measurement,
                     reference,
                     self._accepted_command_ids.get(arm),
@@ -1650,7 +1385,7 @@ class ControlEpisode:
                     after_position_error_m=after_tracking["position_error_m"],
                     after_orientation_error_rad=after_tracking["orientation_error_rad"],
                 )
-                violation = _tracking_violation(after_tracking)
+                violation = tracking_violation(after_tracking)
                 if violation:
                     hold_fault = self._mark_hold(body, arm, violation)
                     target["lifecycle"]["state_after"] = self._target_states[arm]
@@ -1678,13 +1413,17 @@ class ControlEpisode:
                 target["lifecycle"]["state_after"] = self._target_states[arm]
                 target["lifecycle"]["hold_reason"] = self._hold_reasons.get(arm, "")
 
-    def step(self, frame: dict, body: BodyBackend) -> dict:
-        received = monotonic_ns()
-        mapped, new_rebases = self._map_frame_inputs(frame)
-        targets: dict[str, dict] = {}
-        host_send_intervals: dict[str, list[int]] = {}
-
-        before, hands_before, fault = self._observe_before_decision(frame, body)
+    def _prepare_candidates(
+        self,
+        frame: dict,
+        body: BodyBackend,
+        mapped: dict,
+        new_rebases: set,
+        before: dict[str, BodyState],
+        targets: dict[str, dict],
+        fault: dict | None,
+    ) -> tuple[list[tuple[str, Controller, Decision]], dict | None]:
+        """Decide for every arm before flushing holds or submitting any write."""
         deferred_holds: list[tuple[str, str]] = []
         candidates: list[tuple[str, Controller, Decision]] = []
         for arm, controller in self.controllers.items():
@@ -1709,6 +1448,18 @@ class ControlEpisode:
 
         if fault is None:
             fault = self._flush_deferred_holds(frame, body, deferred_holds)
+        return candidates, fault
+
+    def step(self, frame: dict, body: BodyBackend) -> dict:
+        received = monotonic_ns()
+        mapped, new_rebases = self._map_frame_inputs(frame)
+        targets: dict[str, dict] = {}
+        host_send_intervals: dict[str, list[int]] = {}
+
+        before, hands_before, fault = self._observe_before_decision(frame, body)
+        candidates, fault = self._prepare_candidates(
+            frame, body, mapped, new_rebases, before, targets, fault
+        )
         hand_block_reason = None
         if fault is None:
             write_authorized, fault = self._submit_candidate_batch(
@@ -1743,7 +1494,7 @@ class ControlEpisode:
         )
         self._synchronize_target_lifecycle_records(targets)
 
-        record = self._build_tick_record(
+        record = build_tick_record(
             frame,
             mapped,
             targets,

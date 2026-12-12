@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from ..contracts import ArmCommand, ArmCommandResult, SendResult
+from ..contracts import ArmCommand, ArmCommandResult, BatchSendResult, SendResult
 
 
 def validated_arm_commands(commands: Iterable[ArmCommand]) -> tuple[ArmCommand, ...]:
@@ -105,3 +105,24 @@ def not_sent_arm_result(
         send,
         attempted=False,
     )
+
+
+def correlate_batch_results(
+    commands: tuple[ArmCommand, ...], batch: object
+) -> dict[str, ArmCommandResult]:
+    """Validate the complete batch before any controller consumes its receipt."""
+    if not isinstance(batch, BatchSendResult):
+        raise TypeError("send_batch must return a BatchSendResult")
+    by_target = batch.by_target()
+    expected = {command.target_id for command in commands}
+    if set(by_target) != expected:
+        raise ValueError("send_batch result target coverage mismatch")
+    for command in commands:
+        result = by_target[command.target_id]
+        if result.command_id != command.command_id:
+            raise ValueError("send_batch command_id correlation mismatch")
+    if not batch.write_authorized and any(
+        result.attempted or result.outcome == "accepted" for result in batch.results
+    ):
+        raise ValueError("unauthorized batch cannot contain an attempted write")
+    return by_target

@@ -14,11 +14,11 @@ from body_integration_toolkit.recording import (
 )
 from body_integration_toolkit.runtime import (
     ControlExecutionError,
-    _measurement_status,
     backend_lifecycle,
     run_session,
 )
 from body_integration_toolkit.scenario import Experiment, packets
+from body_integration_toolkit.tracking import measurement_status
 
 ROOT = Path(__file__).resolve().parents[1]
 DUAL = ROOT / "configs/experiments/dual_xarm7_demo.yaml"
@@ -800,12 +800,12 @@ def test_measurement_status_rejects_unknown_epoch_and_nonmeasurement_origin():
         origin="simulated_measurement",
     )
     limits = {"max_measurement_age_ns": 10}
-    assert _measurement_status(state, 0, "sim", 0, limits)["fresh"]
+    assert measurement_status(state, 0, "sim", 0, limits)["fresh"]
     for mutated, reason in (
         (replace(state, clock_epoch=None), "measurement_epoch_unknown"),
         (replace(state, origin="accepted_target"), "measurement_origin_invalid"),
     ):
-        result = _measurement_status(mutated, 0, "sim", 0, limits)
+        result = measurement_status(mutated, 0, "sim", 0, limits)
         assert not result["fresh"]
         assert result["reason"] == reason
 
