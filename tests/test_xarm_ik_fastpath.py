@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
@@ -45,10 +47,15 @@ def _scipy_oracle_solve(model, source, scratch, arm, target) -> bool:
     return False
 
 
-def test_mujoco_rotation_ik_matches_scipy_oracle_on_success_and_failure():
+@pytest.mark.parametrize("reverse", [False, True])
+def test_mujoco_rotation_ik_matches_scipy_oracle_on_success_and_failure(reverse):
     with prepared_full_body_backend() as sim:
         mirror = sim._safety_mirror
         arm = mirror.arms["left_arm"]
+        if reverse:
+            arm = replace(
+                arm, qpos=arm.qpos[::-1], dofs=arm.dofs[::-1], limits=arm.limits[::-1]
+            )
         start = sim.observe()["left_arm"].pose
         x, y, z = start.position
         cases = (

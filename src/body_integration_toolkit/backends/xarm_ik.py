@@ -59,7 +59,9 @@ def solve_xarm_tcp_ik(
     error6 = np.empty(6, dtype=float)
     gram = np.empty((6, 6), dtype=float)
     dq = np.empty(7, dtype=float)
-    updated = np.empty(7, dtype=float)
+    first_joint = int(arm.qpos[0])
+    contiguous = np.array_equal(arm.qpos, np.arange(first_joint, first_joint + 7))
+    joint_view = scratch.qpos[first_joint : first_joint + 7] if contiguous else None
     damping = 0.02**2 * np.eye(6)
     error = np.empty((3, 3), dtype=float)
     error_quat = np.empty(4, dtype=float)
@@ -97,9 +99,12 @@ def solve_xarm_tcp_ik(
         gram += damping
         solution = np.linalg.solve(gram, error6)
         np.matmul(jac.T, solution, out=dq)
-        dq *= min(1.0, 0.2 / max(np.abs(dq).max(), 1e-12))
-        q = scratch.qpos[arm.qpos]
-        np.add(q, dq, out=updated)
-        np.clip(updated, lower, upper, out=updated)
-        scratch.qpos[arm.qpos] = updated
+        magnitude = np.abs(dq).max()
+        if magnitude > 0.2:
+            dq *= 0.2 / magnitude
+        joints = joint_view if joint_view is not None else scratch.qpos[arm.qpos]
+        np.add(joints, dq, out=joints)
+        joints.clip(lower, upper, out=joints)
+        if joint_view is None:
+            scratch.qpos[arm.qpos] = joints
     return False
