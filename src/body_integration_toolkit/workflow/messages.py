@@ -2,9 +2,42 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping
+from typing import Any, Literal, NotRequired, TypedDict, TypeVar
 
 WORKFLOW_SCHEMA_VERSION = 1
+
+
+class ControlIdentity(TypedDict):
+    control_sequence: int
+    control_kind: str
+    episode_id: str
+    tick: NotRequired[int]
+
+
+class Receipt(TypedDict):
+    schema_version: int
+    dataflow_id: str
+    producer: str
+    episode_id: str
+    tick: int | None
+    accepted: bool
+
+
+class ControlReceipt(Receipt):
+    message_type: Literal["control_receipt"]
+    control_sequence: int
+    control_kind: str
+
+
+class RecordReceipt(Receipt):
+    message_type: Literal["record_receipt"]
+    record_sequence: int | None
+    record_type: str | None
+    control_sequence: int | None
+    sealed: bool
+    session_status: NotRequired[str]
+    error: NotRequired[dict[str, str]]
 
 
 class WorkflowMessageError(ValueError):
@@ -20,9 +53,12 @@ def same_scalar(actual: object, expected: object) -> bool:
     return type(actual) is type(expected) and actual == expected
 
 
+_Envelope = TypeVar("_Envelope", bound=Mapping[str, Any])
+
+
 def require_envelope(
-    payload: dict[str, Any], message_type: str, dataflow_id: str
-) -> dict[str, Any]:
+    payload: _Envelope, message_type: str, dataflow_id: str
+) -> _Envelope:
     """Validate the common workflow envelope without interpreting its payload."""
     if not same_scalar(payload.get("schema_version"), WORKFLOW_SCHEMA_VERSION):
         raise WorkflowMessageError(

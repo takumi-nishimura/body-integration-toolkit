@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from hashlib import sha256
 from io import BytesIO
 from typing import Any, TypeGuard
@@ -34,7 +35,7 @@ def viewport_rgb(rgb: np.ndarray, width: int, height: int) -> np.ndarray:
     )
 
 
-def arrow_packet(payload: dict, *, binary_key: str | None = None):
+def arrow_packet(payload: Mapping[str, Any], *, binary_key: str | None = None):
     """Encode a JSON-safe payload plus at most one binary field in one Arrow row."""
     import pyarrow as pa
 

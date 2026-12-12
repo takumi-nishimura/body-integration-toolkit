@@ -6,7 +6,13 @@ from typing import Any
 
 from ..workflow.backend_client import RemoteBackendError
 from ..workflow.body_server import BODY_REQUEST_MESSAGE, BODY_RESULT_MESSAGE
-from ..workflow.messages import require_control_sequence, require_envelope
+from ..workflow.messages import (
+    WORKFLOW_SCHEMA_VERSION,
+    ControlIdentity,
+    require_control_sequence,
+    require_envelope,
+    same_scalar,
+)
 
 
 class FusionCorrelation:
@@ -20,11 +26,11 @@ class FusionCorrelation:
     def control_sequence(self) -> int | None:
         return self._current.get("control_sequence")
 
-    def begin(self, aligned: dict[str, Any], frame: dict[str, Any]) -> dict[str, Any]:
+    def begin(self, aligned: dict[str, Any], frame: dict[str, Any]) -> ControlIdentity:
         """Build receipt and body correlation from one validated aligned frame."""
-        control = {
+        control: ControlIdentity = {
             "control_sequence": require_control_sequence(aligned),
-            "control_kind": frame.get("type"),
+            "control_kind": frame["type"],
             "episode_id": frame.get("episode_id", ""),
         }
         if "tick" in frame:
@@ -44,20 +50,20 @@ class FusionCorrelation:
 
     def body_request(self, fields: dict[str, Any]) -> dict[str, Any]:
         """Complete one client RPC with the fusion wire envelope and correlation."""
-        for key, value in self._current.items():
-            if key in fields and fields[key] != value:
+        envelope = {
+            "message_type": BODY_REQUEST_MESSAGE,
+            "schema_version": WORKFLOW_SCHEMA_VERSION,
+            "dataflow_id": self.dataflow_id,
+            "producer": "controller",
+            **self._current,
+        }
+        for key, value in envelope.items():
+            if key in fields and not same_scalar(fields[key], value):
                 raise RemoteBackendError(
                     "transport",
                     f"body request {key} conflict: {fields[key]!r} != {value!r}",
                 )
-        return {
-            "message_type": BODY_REQUEST_MESSAGE,
-            "schema_version": 1,
-            "dataflow_id": self.dataflow_id,
-            "producer": "controller",
-            **self._current,
-            **fields,
-        }
+        return {**fields, **envelope}
 
 
 def require_body_result_envelope(

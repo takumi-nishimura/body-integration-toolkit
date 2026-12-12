@@ -1,5 +1,9 @@
 import pytest
 
+from body_integration_toolkit.controllers.correlation import (
+    FusionCorrelation,
+    require_body_result_envelope,
+)
 from body_integration_toolkit.workflow.backend_client import (
     RemoteBackendError,
     RemoteBodyBackend,
@@ -7,10 +11,6 @@ from body_integration_toolkit.workflow.backend_client import (
 from body_integration_toolkit.workflow.body_server import (
     BODY_REQUEST_MESSAGE,
     BODY_RESULT_MESSAGE,
-)
-from body_integration_toolkit.controllers.correlation import (
-    FusionCorrelation,
-    require_body_result_envelope,
 )
 from body_integration_toolkit.workflow.messages import WorkflowMessageError
 
@@ -142,3 +142,23 @@ def test_remote_backend_response_validation_uses_enriched_correlation():
 
     with pytest.raises(RemoteBackendError, match="tick mismatch"):
         remote.advance(20_000_000)
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("control_sequence", True),
+        ("tick", False),
+        ("tick", 0.0),
+        ("schema_version", True),
+        ("producer", "foreign"),
+        ("dataflow_id", "foreign"),
+    ],
+)
+def test_fusion_correlation_protects_envelope_and_integer_fields(key, value):
+    correlation = FusionCorrelation(dataflow_id=DATAFLOW_ID)
+    correlation.begin(
+        {"control_sequence": 1}, {"type": "tick", "episode_id": "equal", "tick": 0}
+    )
+    with pytest.raises(RemoteBackendError, match="conflict"):
+        correlation.body_request({"operation": "capture", "request_id": 1, key: value})

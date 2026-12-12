@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import copy
 from collections import deque
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 import numpy as np
 
@@ -18,7 +19,13 @@ from .control import (
     SESSION_RECORD_MESSAGE,
     WORKFLOW_SHUTDOWN_RECORD,
 )
-from .messages import WorkflowMessageError, require_envelope, same_scalar
+from .messages import (
+    WORKFLOW_SCHEMA_VERSION,
+    RecordReceipt,
+    WorkflowMessageError,
+    require_envelope,
+    same_scalar,
+)
 from .replay import CanonicalReplayEvidenceTracker
 
 RECORD_RECEIPT_MESSAGE = "record_receipt"
@@ -98,12 +105,15 @@ def validate_shutdown_record(record: dict[str, Any]) -> None:
         )
 
 
+_Receipt = TypeVar("_Receipt", bound=Mapping[str, Any])
+
+
 def validate_record_receipt(
     message: dict[str, Any],
     record: dict[str, Any] | None,
-    receipt: dict[str, Any],
+    receipt: _Receipt,
     dataflow_id: str,
-) -> dict[str, Any]:
+) -> _Receipt:
     """Validate one recorder acknowledgement against the exact submitted record."""
     sequence = message["record_sequence"]
     require_envelope(receipt, RECORD_RECEIPT_MESSAGE, dataflow_id)
@@ -611,14 +621,14 @@ def receipt_for(
     sealed: bool = False,
     accepted: bool = True,
     error: dict[str, str] | None = None,
-) -> dict[str, Any]:
+) -> RecordReceipt:
     record = message.get("record") or {}
     record_type = record.get("type")
     if record_type is None and message.get("message_type") == CONTROL_MANIFEST_MESSAGE:
         record_type = CONTROL_MANIFEST_MESSAGE
-    receipt = {
+    receipt: RecordReceipt = {
         "message_type": RECORD_RECEIPT_MESSAGE,
-        "schema_version": 1,
+        "schema_version": WORKFLOW_SCHEMA_VERSION,
         "dataflow_id": dataflow_id,
         "producer": "recorder",
         "record_sequence": message.get("record_sequence"),

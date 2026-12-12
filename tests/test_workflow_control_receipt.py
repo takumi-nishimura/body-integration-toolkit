@@ -56,6 +56,8 @@ def test_control_receipt_generation_and_validation_roundtrip_tick_and_boundaries
         ("control_kind", "episode_end"),
         ("episode_id", "unequal"),
         ("tick", 4),
+        ("tick", 3.0),
+        ("control_sequence", 7.0),
     ],
 )
 def test_control_receipt_validation_rejects_mismatched_correlation(field, value):
