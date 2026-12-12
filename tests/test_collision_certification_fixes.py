@@ -90,7 +90,7 @@ def test_signed_aabb_lower_bound_covers_disjoint_nested_and_vectorized_cases():
     vector = _signed_aabb_distance_lower_bounds(minimum, maximum, geom1, geom2)
     scalar = [
         _signed_aabb_distance_lower_bound(
-            minimum[a], maximum[a], minimum[b], maximum[b]
+            tuple(minimum[a]), tuple(maximum[a]), tuple(minimum[b]), tuple(maximum[b])
         )
         for a, b in zip(geom1, geom2, strict=True)
     ]

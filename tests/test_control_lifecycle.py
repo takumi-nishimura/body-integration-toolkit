@@ -561,9 +561,10 @@ def test_scaled_workspace_acceptance_does_not_wind_up_reference_on_reversal(
         for index, target in enumerate(left)
         if target["decision"]["delta_position_m"][0] < 0.0
     )
-    assert accepted_x[reversal] is not None
-    assert accepted_x[reversal - 1] is not None
-    assert accepted_x[reversal] < accepted_x[reversal - 1]
+    assert reversal > 0
+    current, previous = accepted_x[reversal], accepted_x[reversal - 1]
+    assert current is not None and previous is not None
+    assert current < previous
 
 
 def test_mock_and_mujoco_share_the_explicit_lifecycle_and_capability_contract():

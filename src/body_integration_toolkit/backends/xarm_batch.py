@@ -186,10 +186,10 @@ def _failure(
 
 def _inspection_clear(raw) -> bool:
     """Return whether one raw inspector result is a complete clear verdict."""
-    clear = _field(raw, "status") == "clear" and not (_field(raw, "reason", "") or "")
+    clear = _field(raw, "status") == "clear" and not _field(raw, "reason", "")
     if clear:
         arms = _field(raw, "arms") or {}
-        clear = not any((_field(entry, "reason", "") or "") for entry in arms.values())
+        clear = not any(_field(entry, "reason", "") for entry in arms.values())
     return bool(clear)
 
 

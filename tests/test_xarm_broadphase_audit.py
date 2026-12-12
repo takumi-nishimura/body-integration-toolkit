@@ -9,7 +9,7 @@ violations that the production culling implementation must not reintroduce.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import replace
 from fractions import Fraction
@@ -100,7 +100,7 @@ def dual_geometry(dual_mirror):
 
 
 @contextmanager
-def _preserved_configuration(mirror) -> Iterator[None]:
+def _preserved_configuration(mirror) -> Generator[None, None, None]:
     original = mirror.data.qpos.copy()
     try:
         yield
