@@ -139,6 +139,7 @@ def _make_backend(
     production_geometry: bool = False,
 ) -> tuple[XArmHardwareBackend, Any]:
     body = load_body(DUAL_BODY)
+    assert body.safety is not None
     joints = {arm.id: arm.initial_joints for arm in body.arms}
     configs = {
         arm.id: XArmBackendConfig(arm.id, f"192.0.2.{index}", enable_motion=True)
@@ -437,6 +438,7 @@ def test_registry_constructs_real_backend_with_collision_guard_enabled_by_defaul
 
 def test_sim_and_real_backends_report_the_same_target_guard_outcomes():
     body = load_body(DUAL_BODY)
+    assert body.safety is not None
     sim = MujocoBackend(
         body.arms,
         MODELS,
@@ -1153,7 +1155,7 @@ def test_single_xarm_send_preserves_write_failure_when_stop_is_interrupted(
     assert backend.lifecycle_state == "DISCONNECTED"
 
 
-def test_real_sdk_exception_makes_write_unknown_and_skips_remaining_arm():
+def test_real_sdk_exception_makes_write_unknown_and_skips_remaining_arm(monkeypatch):
     opened: dict[str, GuardedFakeXArm] = {}
     now = [_START_NS]
     backend = _multi_write_backend(opened, now)
@@ -1161,7 +1163,7 @@ def test_real_sdk_exception_makes_write_unknown_and_skips_remaining_arm():
     def explode(angle=None, *args, **kwargs):
         raise RuntimeError("servo write exploded")
 
-    opened["left_arm"].set_servo_angle_j = explode
+    monkeypatch.setattr(opened["left_arm"], "set_servo_angle_j", explode)
 
     batch = backend.send_batch(_batch_commands(backend))
 

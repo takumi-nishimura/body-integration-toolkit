@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from importlib import import_module
 from math import degrees, radians
 from pathlib import Path
 from time import monotonic_ns
@@ -287,13 +288,13 @@ SdkFactory = Callable[[XArmBackendConfig], XArmSdk]
 def default_sdk_factory(config: XArmBackendConfig) -> XArmSdk:
     """Open the official SDK; refuse clearly when it is not installed."""
     try:
-        from xarm.wrapper import XArmAPI  # ty: ignore[import-not-found]
-    except ImportError as exc:
+        api = import_module("xarm.wrapper").XArmAPI
+    except (ImportError, AttributeError) as exc:
         raise XArmConnectionRefused(
             "The xArm SDK (xarm-python-sdk) is not installed; "
             "refusing to connect to real hardware"
         ) from exc
-    return XArmAPI(config.ip, is_radian=config.is_radian)
+    return api(config.ip, is_radian=config.is_radian)
 
 
 def _checked(call: str, code: Any) -> None:
@@ -334,13 +335,14 @@ class XArmHardwareBackend:
         if not arms or len({arm.id for arm in arms}) != len(arms):
             raise ValueError("Expected arms with distinct, nonempty IDs")
         self._arms = {arm.id: arm for arm in arms}
-        if isinstance(configs, Mapping):
-            for key, config in configs.items():
-                if key != config.arm_id:
-                    raise ValueError(f"xArm config key {key!r} names {config.arm_id!r}")
-            configs = configs.values()
         self._configs: dict[str, XArmBackendConfig] = {}
-        for config in configs:
+        keyed = isinstance(configs, Mapping)
+        entries = configs.items() if isinstance(configs, Mapping) else enumerate(configs)
+        for key, config in entries:
+            if not isinstance(config, XArmBackendConfig):
+                raise TypeError("Expected an XArmBackendConfig for each arm")
+            if keyed and key != config.arm_id:
+                raise ValueError(f"xArm config key {key!r} names {config.arm_id!r}")
             if config.arm_id not in self._arms:
                 raise ValueError(f"xArm config for unknown arm {config.arm_id!r}")
             if config.arm_id in self._configs:
@@ -374,7 +376,7 @@ class XArmHardwareBackend:
                     "pass asset_dir"
                 )
             try:
-                from ..xarm_model import XArmMirrorModel
+                from ..xarm_model import XArmMirrorModel as Mirror
             except ImportError as exc:
                 if exc.name and exc.name.split(".", 1)[0] != "mujoco":
                     raise
@@ -382,7 +384,7 @@ class XArmHardwareBackend:
                     "The real xArm collision guard requires MuJoCo body-model "
                     "support; install the sim extra"
                 ) from exc
-            self._mirror = XArmMirrorModel(
+            self._mirror = Mirror(
                 arms,
                 asset_dir,
                 head_rig=head_rig,
