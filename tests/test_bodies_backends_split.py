@@ -492,6 +492,14 @@ def test_xarm_config_validation_and_options():
         XArmHardwareBackend(ARMS, [XArmBackendConfig("neck", "10.0.0.1")])
 
 
+def test_xarm_config_keys_and_streamed_duplicates_are_checked_before_connect():
+    left = _configs()["left_arm"]
+    with pytest.raises(ValueError, match="config key"):
+        XArmHardwareBackend(ARMS, {"right_arm": left})
+    with pytest.raises(ValueError, match="Duplicate xArm config"):
+        XArmHardwareBackend(ARMS, iter([left, left]))
+
+
 def test_xarm_collision_guard_requires_assets_unless_explicitly_disabled():
     def forbidden_factory(config: XArmBackendConfig) -> xarm.XArmSdk:
         raise AssertionError("the SDK factory must not be called")
@@ -537,6 +545,7 @@ def test_xarm_backend_refuses_hardware_without_explicit_settings():
 
 def test_xarm_backend_refuses_when_the_sdk_is_missing(monkeypatch):
     monkeypatch.setitem(sys.modules, "xarm", None)
+    monkeypatch.setitem(sys.modules, "xarm.wrapper", None)
     backend = XArmHardwareBackend(
         ARMS,
         _configs(),

@@ -336,8 +336,12 @@ class XArmHardwareBackend:
             raise ValueError("Expected arms with distinct, nonempty IDs")
         self._arms = {arm.id: arm for arm in arms}
         self._configs: dict[str, XArmBackendConfig] = {}
-        keyed = isinstance(configs, Mapping)
-        entries = configs.items() if isinstance(configs, Mapping) else enumerate(configs)
+        if isinstance(configs, Mapping):
+            entries = configs.items()
+            keyed = True
+        else:
+            entries = enumerate(configs)
+            keyed = False
         for key, config in entries:
             if not isinstance(config, XArmBackendConfig):
                 raise TypeError("Expected an XArmBackendConfig for each arm")
