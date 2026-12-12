@@ -7,15 +7,25 @@ import or require LeRobot.
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from importlib import import_module
 from time import monotonic_ns
-from typing import Any
+from typing import Any, TypedDict
 
 from ..contracts import Pose
 from ..sources.pose_envelope import RECEIVE_CLOCK_ID, TickContext
 from .base import PolicyAction
+
+
+class _ChunkContext(TypedDict):
+    source_time_ns: int
+    inference_start_ns: int
+    inference_end_ns: int
+    inference_sequence: int
+    chunk_length: int
+    observation_evidence: dict[str, Any]
 
 
 class PolicyRuntimeUnavailable(RuntimeError):
@@ -175,8 +185,8 @@ class LeRobotParticipantPolicy:
         self._observation_sequence = 0
         self._sequence = 0
         self._inference_sequence = 0
-        self._chunk_remaining: list[tuple[int, DecodedPolicyAction]] = []
-        self._chunk_times: dict[str, Any] | None = None
+        self._chunk_remaining: deque[tuple[int, DecodedPolicyAction]] = deque()
+        self._chunk_times: _ChunkContext | None = None
 
     def connect(self) -> None:
         if self._policy is None:
@@ -315,18 +325,9 @@ class LeRobotParticipantPolicy:
     def _emit_chunked(self) -> PolicyAction | None:
         if not self._chunk_remaining or self._chunk_times is None:
             return None
-        index, decoded = self._chunk_remaining.pop(0)
+        index, decoded = self._chunk_remaining.popleft()
         times = self._chunk_times
-        action = self._make_action(
-            decoded,
-            source_time_ns=times["source_time_ns"],
-            inference_start_ns=times["inference_start_ns"],
-            inference_end_ns=times["inference_end_ns"],
-            inference_sequence=times["inference_sequence"],
-            chunk_index=index,
-            chunk_length=times["chunk_length"],
-            observation_evidence=times["observation_evidence"],
-        )
+        action = self._make_action(decoded, chunk_index=index, **times)
         if not self._chunk_remaining:
             self._chunk_times = None
         return action
@@ -365,7 +366,7 @@ class LeRobotParticipantPolicy:
         decoded = _decode_action(raw, self.arm_ids)
         inference_sequence = self._inference_sequence
         self._inference_sequence += 1
-        times = {
+        times: _ChunkContext = {
             "source_time_ns": self._observation_host_ns,
             "inference_start_ns": inference_start,
             "inference_end_ns": inference_end,
@@ -374,14 +375,6 @@ class LeRobotParticipantPolicy:
             "observation_evidence": self._observation_evidence(),
         }
         if len(decoded) > 1:
-            self._chunk_remaining = list(enumerate(decoded))[1:]
+            self._chunk_remaining.extend(enumerate(decoded[1:], start=1))
             self._chunk_times = times
-        return self._make_action(
-            decoded[0],
-            source_time_ns=times["source_time_ns"],
-            inference_start_ns=inference_start,
-            inference_end_ns=inference_end,
-            inference_sequence=inference_sequence,
-            chunk_index=0,
-            chunk_length=len(decoded),
-        )
+        return self._make_action(decoded[0], chunk_index=0, **times)
