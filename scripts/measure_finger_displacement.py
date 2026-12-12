@@ -14,14 +14,16 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from body_integration_toolkit.backends.xarm_geometry import _collision_geom, _geom_name
 from body_integration_toolkit.backends.xarm_model import (
-    XARM_GRIPPER_DRIVER_TRAVEL_RAD,
     XARM_STEP_NS,
 )
-from body_integration_toolkit.bodies.hand import trigger_input
+from body_integration_toolkit.bodies.hand import (
+    XARM_GRIPPER_DRIVER_TRAVEL_RAD,
+    trigger_input,
+)
 from body_integration_toolkit.contracts import ArmCommand, Pose
 from tests.xarm_fixtures import (
     XARM7_GRIPPER,
@@ -30,6 +32,7 @@ from tests.xarm_fixtures import (
     prepared_mujoco_backend,
 )
 
+ROOT = Path(__file__).resolve().parents[1]
 ARMS = ("left_arm", "right_arm")
 OPENINGS = (1.0, 0.5, 0.02)
 CONDITIONS = ("static", "linear_slow", "linear_full", "sweep", "stop", "hand_step")
