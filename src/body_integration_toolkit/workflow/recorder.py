@@ -10,15 +10,15 @@ from typing import Any
 
 import numpy as np
 
-from ..transport import rgb_sha256
 from ..recording import SessionError, SessionWriter
+from ..transport import rgb_sha256
+from .camera_reference import valid_digest, valid_path, validate_camera_reference
 from .control import (
     CONTROL_MANIFEST_MESSAGE,
     SESSION_RECORD_MESSAGE,
     WORKFLOW_SHUTDOWN_RECORD,
 )
 from .messages import WorkflowMessageError, require_envelope, same_scalar
-from .camera_reference import validate_camera_reference, valid_digest, valid_path
 from .replay import CanonicalReplayEvidenceTracker
 
 RECORD_RECEIPT_MESSAGE = "record_receipt"

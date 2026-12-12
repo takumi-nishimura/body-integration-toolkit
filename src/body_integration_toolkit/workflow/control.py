@@ -16,14 +16,14 @@ from ..provenance import controller_identity
 from ..recording import SessionError
 from ..runtime import ControlEpisode, raise_if_control_fault
 from ..scenario import Experiment
-from .messages import same_scalar
-from .trial import is_canonical_replay_trial_source
 from ..trials import (
     TRIAL_BOUNDARY,
     episode_end_record,
     episode_summary,
     session_end_record,
 )
+from .messages import same_scalar
+from .trial import is_canonical_replay_trial_source
 
 FUSION_CANDIDATE_MESSAGE = "fusion_candidate"
 CONTROL_MANIFEST_MESSAGE = "control_manifest"

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..scenario import Experiment, retarget
+from ..sources.pose_envelope import validate_participant_pose
 from .messages import (
     WorkflowMessageError,
     require_control_sequence,
@@ -14,7 +15,6 @@ from .messages import (
     same_scalar,
     tick_key,
 )
-from ..sources.pose_envelope import validate_participant_pose
 from .trial import is_canonical_replay_trial_source
 
 ALIGNED_INPUT_MESSAGE = "aligned_input"

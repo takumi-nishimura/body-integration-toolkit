@@ -9,8 +9,8 @@ from pathlib import Path
 from time import monotonic_ns, time_ns
 from typing import Any
 
-from .keyboard_input import KeyboardInput
 from ..transport import rgb_sha256
+from .keyboard_input import KeyboardInput
 
 _CONTROL_KEYS = {"ENTER", "N", "ESCAPE", "CLOSE"}
 

@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from body_integration_toolkit.contracts import BodyState, Pose, SendResult
 from body_integration_toolkit.backends.mock import MockBackend
+from body_integration_toolkit.contracts import BodyState, Pose, SendResult
 from body_integration_toolkit.recording import (
     SessionError,
     read_session,
@@ -569,8 +569,8 @@ def test_scaled_workspace_acceptance_does_not_wind_up_reference_on_reversal(
 
 def test_mock_and_mujoco_share_the_explicit_lifecycle_and_capability_contract():
     pytest.importorskip("mujoco")
-    from body_integration_toolkit.bodies.configuration import load_body
     from body_integration_toolkit.backends.sim.mujoco import MujocoBackend
+    from body_integration_toolkit.bodies.configuration import load_body
     from tests.xarm_fixtures import checked_single_target_batch_inspector
 
     body = load_body(ROOT / "configs/bodies/dual_xarm7.yaml")

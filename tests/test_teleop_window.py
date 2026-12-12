@@ -327,8 +327,8 @@ def _project(scene, points, aspect):
 
 
 def test_initial_xarm_overview_frames_the_head_mounts_elbows_and_tools(desktop):
-    from body_integration_toolkit.bodies.configuration import load_body
     from body_integration_toolkit.backends.sim.mujoco import MujocoBackend
+    from body_integration_toolkit.bodies.configuration import load_body
 
     root = Path(__file__).resolve().parents[1]
     body = load_body(root / "configs/bodies/dual_xarm7.yaml")

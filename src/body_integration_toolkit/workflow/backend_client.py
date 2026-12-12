@@ -7,19 +7,19 @@ from collections.abc import Callable
 from dataclasses import asdict
 from typing import Any
 
-from ..transport import is_field_dict
-from .messages import WorkflowMessageError, same_scalar
-from .camera_reference import validate_camera_reference
+from ..backends.batch import validated_arm_commands
+from ..bodies.hand import HandCommand, HandSendResult, HandState
 from ..contracts import (
     ArmCommandResult,
-    BatchSendResult,
     BackendCapabilities,
+    BatchSendResult,
     BodyState,
     Pose,
     SendResult,
 )
-from ..backends.batch import validated_arm_commands
-from ..bodies.hand import HandCommand, HandSendResult, HandState
+from ..transport import is_field_dict
+from .camera_reference import validate_camera_reference
+from .messages import WorkflowMessageError, same_scalar
 
 
 class RemoteBackendError(RuntimeError):

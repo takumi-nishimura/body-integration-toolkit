@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import importlib
 from collections.abc import Mapping
 from dataclasses import dataclass
-import importlib
-from inspect import signature, Parameter
+from inspect import Parameter, signature
 from math import isfinite
 from typing import Any
 

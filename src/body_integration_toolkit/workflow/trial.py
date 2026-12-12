@@ -5,9 +5,9 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import Any
 
+from ..scenario import Experiment, episode_tick_frames
 from ..transport import is_field_dict
 from .messages import WORKFLOW_SCHEMA_VERSION, same_scalar
-from ..scenario import Experiment, episode_tick_frames
 
 CONTROL_MESSAGE = "trial_control"
 TRIAL_REQUEST_MESSAGE = "trial_request"

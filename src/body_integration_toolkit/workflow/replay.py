@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ..transport import is_field_dict
 from ..provenance import (
     DataflowCapture,
     workflow_node_content_digests,
@@ -19,6 +18,7 @@ from ..provenance import (
 from ..recording import SessionError, read_session
 from ..scenario import Experiment
 from ..sources.pose_envelope import build_participant_pose
+from ..transport import is_field_dict
 from .trial import CONTROL_MESSAGE
 
 CANONICAL_REPLAY_INPUT_ADAPTER = "recorded_canonical_input"

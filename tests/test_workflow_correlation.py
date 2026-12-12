@@ -8,10 +8,10 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from body_integration_toolkit.contracts import Pose
 from body_integration_toolkit.backends.mock import MockBackend
-from body_integration_toolkit.transport import arrow_packet, rgb_sha256
+from body_integration_toolkit.contracts import Pose
 from body_integration_toolkit.recording import SessionWriter
+from body_integration_toolkit.transport import arrow_packet, rgb_sha256
 from body_integration_toolkit.workflow.backend_client import (
     RemoteBackendError,
     RemoteBodyBackend,
