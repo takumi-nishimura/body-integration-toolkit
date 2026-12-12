@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- xArmのIKを `backends.xarm_ik`，衝突形状を `backends.xarm_geometry`，作業範囲を `backends.xarm_workspace`，一括経路認証を `backends.xarm_certification` に移した．これらを直接importしているフォークは参照先を変更する．FK作業領域を再利用し，IKとMuJoCo予測の配列処理を削減した．
+- 制御受領通知と身体要求の照合で，整数と同値の真偽値・浮動小数や送信元等の上書きを拒否する．キーボードとXRの入力構造，ハンド開度，backend設定の型不正は `TypeError` で扱う．
+- 追従判定は `tracking`，tick記録の構築は `tick_records`，一括送信結果の照合は `backends.batch` が担当する．ローカルとCIで `bash scripts/check.sh` を共用する．
+
 - 新しいcheckoutでもメタデータ変換を検証できるよう，ローカルのLeRobot変換器とその設定・テスト・依存ロックを追跡対象に含めた．変換器のPython環境は引き続き本体と分離する．
 
 - 標準workflowで身体RPCの `ok` に真偽値を必須とし，失敗時は文字列の `type` と `message` を含む `error` を要求する．独自ノードは，整数の識別子・連番・ナノ秒時刻を真偽値や浮動小数点数へ変換せず返す必要がある．カメラ参照は受信時と記録時に同じ規則で検査する．

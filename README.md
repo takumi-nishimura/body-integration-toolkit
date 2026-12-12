@@ -348,12 +348,12 @@ docs/                      # 運用・契約・検証の記録
 型検査には `uv.lock` に固定した **ty 1.0.0** を使う．`uv run --frozen --no-sync ty --version` でCIと同じ版を確認できる．[Astralによるty 1.0のリリース告知](https://astral.sh/blog/ty-1.0)
 
 ```sh
-uv sync --frozen --all-extras
-uv run --no-sync ruff check .
-uv run --no-sync ruff format --check .
-uv run --no-sync ty check .
-uv run --no-sync pytest
+uv sync --locked --all-extras
+uv sync --locked --project tools/lerobot
+bash scripts/check.sh
 ```
+
+`scripts/check.sh` は両環境のロック，Ruff，型，首モデルと標準データフローの生成一致，本体と変換器のテストを順に検査する．GitHub Actionsでも同じスクリプトを使う．本体だけの実行は `uv run --frozen --no-sync python -m pytest` で行う．
 
 変換器も同じtyで，PyTorch・LeRobotを固定した別環境を指定して検査する．公式ローダーの試験は変換器側の環境で実行する．
 
