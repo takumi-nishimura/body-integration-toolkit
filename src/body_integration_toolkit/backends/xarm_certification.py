@@ -158,7 +158,6 @@ class XArmBatchCertificationSession:
         ] = {}
         self._scan_cache: dict[tuple[object, ...], _SweepScanRecord] = {}
         self._prefix_tcp_pose_cache: dict[float, dict[str, Pose]] = {}
-        self._prefix_tcp_data: mj.MjData | None = None
         self.total_configuration_checks = 0
         self.total_distance_queries = 0
         self.scan_cache_hits = 0
@@ -487,9 +486,8 @@ class XArmBatchCertificationSession:
         cached = self._prefix_tcp_pose_cache.get(fraction)
         if cached is not None:
             return cached
-        if self._prefix_tcp_data is None:
-            self._prefix_tcp_data = mj.MjData(self.mirror.model)
-        data = self._prefix_tcp_data
+        # Replace the whole snapshot before FK; pose caches stay session-local.
+        data = context.geometry_checked.prefix_fk_buffer(self.mirror.model)
         data.qpos[:] = self._snapshot_qpos
         joints = self.joint_positions_at_fraction(fraction)
         for arm_id, values in joints.items():

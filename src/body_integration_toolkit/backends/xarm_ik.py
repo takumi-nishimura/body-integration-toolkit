@@ -64,12 +64,24 @@ def solve_xarm_tcp_ik(
     error = np.empty((3, 3), dtype=float)
     error_quat = np.empty(4, dtype=float)
     dr = np.empty(3, dtype=float)
+    # MuJoCo updates these buffers in place on every kinematics step.
+    actual = scratch.site_xmat[arm.tcp].reshape(3, 3)
+    position = scratch.site_xpos[arm.tcp]
+    goal = np.asarray(target.position, dtype=float)
+    error_flat = error.ravel()
+    dp = error6[:3]
+    # A contiguous chain can use views; retain indexed reads for other layouts.
+    first = int(arm.dofs[0])
+    columns = (
+        slice(first, first + 7)
+        if np.array_equal(arm.dofs, np.arange(first, first + 7))
+        else arm.dofs
+    )
     for _ in range(80):
         mj.mj_kinematics(model, scratch)
-        actual = scratch.site_xmat[arm.tcp].reshape(3, 3)
-        dp = target.position - scratch.site_xpos[arm.tcp]
+        np.subtract(goal, position, out=dp)
         np.matmul(desired, actual.T, out=error)
-        mj.mju_mat2Quat(error_quat, error.ravel())
+        mj.mju_mat2Quat(error_quat, error_flat)
         mj.mju_quat2Vel(dr, error_quat, 1.0)
         if (
             np.linalg.norm(dp) <= XARM_POSITION_TOL_M
@@ -78,15 +90,14 @@ def solve_xarm_tcp_ik(
             return True
         mj.mj_comPos(model, scratch)
         mj.mj_jacSite(model, scratch, jacp, jacr, arm.tcp)
-        jac[:3, :] = jacp[:, arm.dofs]
-        jac[3:, :] = jacr[:, arm.dofs]
-        error6[:3] = dp
+        jac[:3, :] = jacp[:, columns]
+        jac[3:, :] = jacr[:, columns]
         error6[3:] = dr
         np.matmul(jac, jac.T, out=gram)
         gram += damping
         solution = np.linalg.solve(gram, error6)
         np.matmul(jac.T, solution, out=dq)
-        dq *= min(1.0, 0.2 / max(np.max(np.abs(dq)), 1e-12))
+        dq *= min(1.0, 0.2 / max(np.abs(dq).max(), 1e-12))
         q = scratch.qpos[arm.qpos]
         np.add(q, dq, out=updated)
         np.clip(updated, lower, upper, out=updated)

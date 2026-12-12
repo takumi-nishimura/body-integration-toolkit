@@ -74,3 +74,35 @@ def test_mujoco_rotation_ik_matches_scipy_oracle_on_success_and_failure():
                 rtol=0.0,
                 atol=1e-12,
             )
+
+
+def test_reused_fk_buffer_does_not_leak_between_prefixes_or_sessions():
+    from body_integration_toolkit.backends.xarm_certification import (
+        XArmBatchCertificationSession,
+    )
+
+    with prepared_full_body_backend() as sim:
+        mirror = sim._safety_mirror
+        start = sim.observe()["left_arm"].pose
+        x, y, z = start.position
+        baseline = mirror.data.qpos.copy()
+        endpoints = []
+        for offset in (0.001, -0.001, 0.001):
+            target = Pose((x + offset, y, z), start.quaternion_xyzw)
+            session = XArmBatchCertificationSession(
+                mirror, {"left_arm": target}, sim._batch_safety_config
+            )
+            session.inspect_prefix(1.0)
+            endpoint = session.tcp_poses_at_fraction(1.0)["left_arm"]
+            endpoints.append(endpoint)
+            np.testing.assert_allclose(
+                endpoint.position, target.position, atol=XARM_POSITION_TOL_M, rtol=0
+            )
+            np.testing.assert_allclose(
+                session.tcp_poses_at_fraction(0.0)["left_arm"].position,
+                start.position,
+                atol=1e-12,
+                rtol=0,
+            )
+            np.testing.assert_array_equal(mirror.data.qpos, baseline)
+        assert endpoints[0] == endpoints[2]

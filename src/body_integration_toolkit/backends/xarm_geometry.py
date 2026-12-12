@@ -6,6 +6,7 @@ from bisect import bisect_left
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from math import atan2, inf, nextafter, sqrt
+from threading import local
 from typing import Any, cast
 
 import mujoco
@@ -358,6 +359,8 @@ class _SafetyModelGeometry:
         arms: Mapping[str, XArmIndices],
         grippers: Mapping[str, XArmGripperIndices],
     ) -> None:
+        # Only scratch storage is shared across batches. Never cache poses here.
+        self._fk_storage = local()
         self.arm_bodies = {
             arm_id: _subtree_bodies(model, binding.base)
             for arm_id, binding in arms.items()
@@ -522,6 +525,13 @@ class _SafetyModelGeometry:
         else:
             self._env_hulls_padded = None
             self._env_slacks = None
+
+    def prefix_fk_buffer(self, model: mj.MjModel) -> mj.MjData:
+        """Return thread-local FK storage for this compiled geometry."""
+        data = getattr(self._fk_storage, "data", None)
+        if data is None:
+            data = self._fk_storage.data = mj.MjData(model)
+        return data
 
     def _build_gripper_envelopes(
         self,

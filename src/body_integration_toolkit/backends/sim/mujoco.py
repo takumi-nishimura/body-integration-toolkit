@@ -571,30 +571,28 @@ class MujocoBackend:
                 None, "arrival_rollout", "target_speed_lower_bound_exceeds_window"
             )
         arrival = None
+        rollout = self._ik
+        positions, velocities = rollout.qpos, rollout.qvel
+        if check_fingers:
+            finger_reference = self.data.qpos[self._finger_qpos]
         for elapsed in range(0, horizon_ns + 1, _STEP_NS):
             if check_fingers:
                 if self._ik.ncon:
                     return _ArrivalPrediction(
                         None, "arrival_rollout", "contact_during_rollout"
                     )
-                if not np.all(
-                    self._finger_levers
-                    @ np.abs(
-                        self._ik.qpos[self._finger_qpos]
-                        - self.data.qpos[self._finger_qpos]
-                    )
-                    <= self._finger_budgets
-                ):
+                displacement = self._finger_levers @ np.abs(
+                    positions[self._finger_qpos] - finger_reference
+                )
+                if not (displacement <= self._finger_budgets).all():
                     return _ArrivalPrediction(
                         None,
                         "arrival_rollout",
                         "finger_displacement_budget_exceeded",
                     )
             if (
-                np.max(np.abs(self._ik.qpos[qpos] - target))
-                <= _BOUNDED_ARRIVAL_POSITION_RAD
-                and np.max(np.abs(self._ik.qvel[dofs]))
-                <= _BOUNDED_ARRIVAL_VELOCITY_RAD_S
+                np.abs(positions[qpos] - target).max() <= _BOUNDED_ARRIVAL_POSITION_RAD
+                and np.abs(velocities[dofs]).max() <= _BOUNDED_ARRIVAL_VELOCITY_RAD_S
             ):
                 if not check_fingers:
                     return _ArrivalPrediction(elapsed)
