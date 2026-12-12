@@ -6,6 +6,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from ..transport import is_field_dict
+from .messages import WORKFLOW_SCHEMA_VERSION, same_scalar
 from ..scenario import Experiment, episode_tick_frames
 
 CONTROL_MESSAGE = "trial_control"
@@ -168,7 +169,7 @@ class LiveTrialDriver:
 
         if request.get("message_type") != TRIAL_REQUEST_MESSAGE:
             return result(False, "wrong_message_type")
-        if request.get("schema_version") != 1:
+        if not same_scalar(request.get("schema_version"), WORKFLOW_SCHEMA_VERSION):
             return result(False, "unsupported_schema")
         if request.get("dataflow_id") != self.dataflow_id:
             return result(False, "foreign_dataflow")

@@ -8,6 +8,8 @@ from dataclasses import asdict
 from typing import Any
 
 from ..transport import is_field_dict
+from .messages import WorkflowMessageError, same_scalar
+from .camera_reference import validate_camera_reference
 from ..contracts import (
     ArmCommandResult,
     BatchSendResult,
@@ -103,19 +105,26 @@ def validate_body_response(
     """
     if not isinstance(response, dict):
         raise _transport_error("body response is not an object")
+    if type(response.get("ok")) is not bool:
+        raise _transport_error("body response ok must be a boolean")
+    error = response.get("error")
+    if response["ok"]:
+        if error is not None:
+            raise _transport_error("successful body response contains an error")
+    elif not (
+        isinstance(error, dict)
+        and isinstance(error.get("type"), str)
+        and isinstance(error.get("message"), str)
+    ):
+        raise _transport_error("failed body response needs an error type and message")
     operation = request.get("operation")
     if response.get("operation") != operation:
         raise _transport_error(
             f"body response operation mismatch: expected {operation!r}, "
             f"received {response.get('operation')!r}"
         )
-    if "request_id" in request and response.get("request_id") != request["request_id"]:
-        raise _transport_error(
-            f"body response request_id mismatch: expected {request['request_id']!r}, "
-            f"received {response.get('request_id')!r}"
-        )
-    for key in ("dataflow_id", "control_sequence", "episode_id", "tick"):
-        if key in request and response.get(key) != request[key]:
+    for key in ("request_id", "dataflow_id", "control_sequence", "episode_id", "tick"):
+        if key in request and not same_scalar(response.get(key), request[key]):
             raise _transport_error(
                 f"body response {key} mismatch: expected {request[key]!r}, "
                 f"received {response.get(key)!r}"
@@ -127,7 +136,9 @@ def validate_body_response(
             f"body response target mismatch: expected {request.get('target_id')!r}, "
             f"received {response.get('target_id')!r}"
         )
-    if operation == "send" and response.get("command_id") != request.get("command_id"):
+    if operation == "send" and not same_scalar(
+        response.get("command_id"), request.get("command_id")
+    ):
         raise _transport_error(
             f"body response command mismatch: expected {request.get('command_id')!r}, "
             f"received {response.get('command_id')!r}"
@@ -137,7 +148,14 @@ def validate_body_response(
             command.get("target_id"): command.get("command_id")
             for command in request.get("commands", [])
         }
-        if response.get("command_ids") != expected:
+        actual = response.get("command_ids")
+        if (
+            not isinstance(actual, dict)
+            or actual.keys() != expected.keys()
+            or any(
+                not same_scalar(actual[key], value) for key, value in expected.items()
+            )
+        ):
             raise _transport_error(
                 "body response batch command mismatch: "
                 f"expected {expected!r}, received {response.get('command_ids')!r}"
@@ -147,14 +165,6 @@ def validate_body_response(
 
 def _error_fields(exc: BaseException) -> dict[str, str]:
     return {"type": type(exc).__name__, "message": str(exc)}
-
-
-def _valid_digest(value: object) -> bool:
-    return (
-        isinstance(value, str)
-        and len(value) == 64
-        and all(character in "0123456789abcdef" for character in value)
-    )
 
 
 def validate_capture_references(
@@ -167,43 +177,22 @@ def validate_capture_references(
     clock_id: str,
 ) -> dict[str, dict[str, Any]]:
     """Validate camera references returned by the correlated capture RPC."""
-    if not isinstance(refs, dict):
+    if not is_field_dict(refs):
         raise _transport_error("capture response camera_frames must be an object")
     validated: dict[str, dict[str, Any]] = {}
     for camera, value in refs.items():
-        if not isinstance(camera, str) or not camera or not is_field_dict(value):
-            raise _transport_error("capture response contains an invalid camera entry")
-        ref = value
-        capture_id = f"{episode_id}/{tick}"
-        expectations = {
-            "camera_id": camera,
-            "capture_id": capture_id,
-            "frame_id": f"{capture_id}/{camera}",
-            "clock_id": clock_id,
-            "source_time_ns": time_ns,
-            "available_time_ns": decision_ns,
-            "encoding": "rgb8",
-        }
-        for key, expected in expectations.items():
-            if ref.get(key) != expected:
-                raise _transport_error(
-                    f"capture reference {key} mismatch for {camera}: "
-                    f"expected {expected!r}, received {ref.get(key)!r}"
-                )
-        path = ref.get("path")
-        if (
-            not isinstance(path, str)
-            or not path
-            or path.startswith("/")
-            or ".." in path.split("/")
-        ):
-            raise _transport_error(f"capture reference path is invalid for {camera}")
-        if type(ref.get("width")) is not int or ref["width"] < 1:
-            raise _transport_error(f"capture reference width is invalid for {camera}")
-        if type(ref.get("height")) is not int or ref["height"] < 1:
-            raise _transport_error(f"capture reference height is invalid for {camera}")
-        if not _valid_digest(ref.get("rgb_sha256")):
-            raise _transport_error(f"capture reference digest is invalid for {camera}")
+        try:
+            ref = validate_camera_reference(
+                camera,
+                value,
+                capture_id=f"{episode_id}/{tick}",
+                time_ns=time_ns,
+                decision_ns=decision_ns,
+            )
+        except WorkflowMessageError as exc:
+            raise _transport_error(str(exc)) from exc
+        if ref["clock_id"] != clock_id:
+            raise _transport_error(f"capture reference clock_id mismatch for {camera}")
         validated[camera] = ref
     return validated
 
@@ -321,16 +310,11 @@ class RemoteBodyBackend:
         if state := response.get("lifecycle_state"):
             self._lifecycle_state = state
             entry["lifecycle_state"] = state
-        if not response.get("ok", False):
-            error = response.get("error") or {}
-            entry["error"] = {
-                "type": str(error.get("type", "remote_error")),
-                "message": str(error.get("message", "")),
-            }
+        if not response["ok"]:
+            error = response["error"]
+            entry["error"] = {"type": error["type"], "message": error["message"]}
             self._append_operation(entry)
-            raise RemoteBackendError(
-                error.get("type", "remote_error"), error.get("message", "")
-            )
+            raise RemoteBackendError(error["type"], error["message"])
         entry["ok"] = True
         self._append_operation(entry)
         return response

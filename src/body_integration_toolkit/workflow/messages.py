@@ -15,11 +15,16 @@ class WorkflowShutdown(RuntimeError):
     """The dora dataflow stopped before the requested correlation completed."""
 
 
+def same_scalar(actual: object, expected: object) -> bool:
+    """Compare wire scalars without Python's bool/int/float coercion."""
+    return type(actual) is type(expected) and actual == expected
+
+
 def require_envelope(
     payload: dict[str, Any], message_type: str, dataflow_id: str
 ) -> dict[str, Any]:
     """Validate the common workflow envelope without interpreting its payload."""
-    if payload.get("schema_version") != WORKFLOW_SCHEMA_VERSION:
+    if not same_scalar(payload.get("schema_version"), WORKFLOW_SCHEMA_VERSION):
         raise WorkflowMessageError(
             f"unsupported schema in {message_type}: {payload.get('schema_version')!r}"
         )

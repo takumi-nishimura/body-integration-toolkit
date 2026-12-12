@@ -59,6 +59,22 @@ def test_record_receipt_validation_accepts_matching_manifest_and_tick_receipts()
     )
 
 
+@pytest.mark.parametrize(
+    "key,wrong",
+    [
+        ("schema_version", True),
+        ("record_sequence", True),
+        ("tick", 2.0),
+    ],
+)
+def test_receipt_rejects_equal_values_with_wrong_wire_type(key, wrong):
+    message = tick_message()
+    receipt = receipt_for(message, dataflow_id=DATAFLOW_ID)
+    receipt[key] = wrong
+    with pytest.raises((ValueError, SessionError), match="schema|mismatch"):
+        validate_record_receipt(message, message["record"], receipt, DATAFLOW_ID)
+
+
 def test_record_receipt_validation_preserves_recorder_rejection_details():
     message = manifest_message()
     receipt = receipt_for(

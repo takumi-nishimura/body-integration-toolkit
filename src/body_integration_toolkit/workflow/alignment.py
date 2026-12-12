@@ -11,6 +11,7 @@ from .messages import (
     WorkflowMessageError,
     require_control_sequence,
     require_envelope,
+    same_scalar,
     tick_key,
 )
 from ..sources.pose_envelope import validate_participant_pose
@@ -50,7 +51,7 @@ def require_aligned_frame(payload: dict[str, Any], dataflow_id: str) -> dict[str
             f"episode_id {payload.get('episode_id', '')!r} "
             f"!= {frame.get('episode_id', '')!r}"
         )
-    if payload.get("tick") != frame.get("tick"):
+    if not same_scalar(payload.get("tick"), frame.get("tick")):
         mismatches.append(f"tick {payload.get('tick')!r} != {frame.get('tick')!r}")
     if mismatches:
         raise WorkflowMessageError(

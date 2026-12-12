@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- 標準workflowで身体RPCの `ok` に真偽値を必須とし，失敗時は文字列の `type` と `message` を含む `error` を要求する．独自ノードは，整数の識別子・連番・ナノ秒時刻を真偽値や浮動小数点数へ変換せず返す必要がある．カメラ参照は受信時と記録時に同じ規則で検査する．
+
 - 固定Lite 6首とZED Miniの見下ろし角を58°へ更新し，首姿勢，flatten済みvisual，光学中心，YAMLを `scripts/generate_fixed_neck.py` から一括生成するようにした．身体組立て時に生成assetと設定の不一致を拒否する．
 
 - 外側reach/IK境界やTCP workspace境界で反転操作したとき，`previous_target` の位置目標を実測TCP中心の既定15 mm半径へ制限する境界admittanceを追加した．自由空間の積分応答は変えず，collision由来のscalingだけでは有効化しない．意図した後退指令または残っている後退方向の実指令に実測進行がない場合は `tracking_progress_error` で保持する．

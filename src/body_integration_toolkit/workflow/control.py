@@ -16,6 +16,7 @@ from ..provenance import controller_identity
 from ..recording import SessionError
 from ..runtime import ControlEpisode, raise_if_control_fault
 from ..scenario import Experiment
+from .messages import same_scalar
 from .trial import is_canonical_replay_trial_source
 from ..trials import (
     TRIAL_BOUNDARY,
@@ -204,9 +205,8 @@ class WorkflowControlRunner:
     def _step(self, frame: dict) -> None:
         if self._trial is None or self._episode is None:
             raise SessionError("Tick arrived before episode_start")
-        if (
-            frame.get("episode_id") != self._episode["id"]
-            or frame.get("tick") != self._tick
+        if frame.get("episode_id") != self._episode["id"] or not same_scalar(
+            frame.get("tick"), self._tick
         ):
             raise SessionError(
                 f"Missing or out-of-order tick in {self._episode['id']}: {self._tick}"

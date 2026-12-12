@@ -16,6 +16,7 @@ from body_integration_toolkit.workflow.backend_client import (
     RemoteBackendError,
     RemoteBodyBackend,
     validate_body_response,
+    validate_capture_references,
 )
 from body_integration_toolkit.workflow.body_server import WorkflowBodyServer
 from body_integration_toolkit.workflow.control import (
@@ -90,6 +91,95 @@ def test_body_response_validation_replies_to_the_same_tick():
     wrong = {**response, "tick": 3}
     with pytest.raises(RemoteBackendError, match="tick"):
         validate_body_response(request, wrong)
+
+
+@pytest.mark.parametrize("bad_ok", ["false", 1, None])
+def test_malformed_status_cannot_acknowledge_or_change_lifecycle(bad_ok):
+    remote = RemoteBodyBackend(
+        lambda request: {
+            **request,
+            "ok": bad_ok,
+            "lifecycle_state": "CONNECTED",
+        }
+    )
+    before = remote.lifecycle_state
+    with pytest.raises(RemoteBackendError, match="ok"):
+        remote.connect()
+    assert remote.lifecycle_state == before
+    report = remote.operation_report()
+    assert len(report) == 1
+    assert report[0]["acknowledged"] is False
+    assert report[0]["ok"] is False
+
+
+@pytest.mark.parametrize(
+    "key,wrong",
+    [
+        ("request_id", True),
+        ("control_sequence", 1.0),
+        ("tick", False),
+        ("command_id", True),
+    ],
+)
+def test_rpc_echo_requires_exact_scalar_types(key, wrong):
+    request = lifecycle_request(
+        1, "send", target_id="left", command_id=1, control_sequence=1, tick=0
+    )
+    with pytest.raises(RemoteBackendError, match="mismatch"):
+        validate_body_response(request, {**request, "ok": True, key: wrong})
+
+
+@pytest.mark.parametrize(
+    "ok,error",
+    [
+        (False, "failed"),
+        (False, None),
+        (False, {"type": "failure", "message": 1}),
+        (True, {"type": "failure", "message": "unexpected"}),
+    ],
+)
+def test_malformed_error_is_logged_as_transport_failure(ok, error):
+    remote = RemoteBodyBackend(lambda request: {**request, "ok": ok, "error": error})
+    with pytest.raises(RemoteBackendError, match="transport"):
+        remote.connect()
+    report = remote.operation_report()
+    assert len(report) == 1
+    assert report[0]["acknowledged"] is False
+
+
+def test_well_formed_rejection_remains_acknowledged():
+    error = {"type": "Unavailable", "message": "offline"}
+    remote = RemoteBodyBackend(lambda request: {**request, "ok": False, "error": error})
+    with pytest.raises(RemoteBackendError, match="Unavailable: offline"):
+        remote.connect()
+    (entry,) = remote.operation_report()
+    assert entry["acknowledged"] is True
+    assert entry["ok"] is False
+    assert entry["error"] == error
+
+
+def test_batch_echo_checks_each_command_id_type():
+    request = lifecycle_request(
+        1, "send_batch", commands=[{"target_id": "left", "command_id": 1}]
+    )
+    with pytest.raises(RemoteBackendError, match="batch command mismatch"):
+        validate_body_response(
+            request, {**request, "ok": True, "command_ids": {"left": True}}
+        )
+
+
+def test_capture_reference_rejects_boolean_timestamp():
+    _, ref, _ = rgb_frame()
+    ref["source_time_ns"] = False
+    with pytest.raises(RemoteBackendError, match="source_time_ns"):
+        validate_capture_references(
+            {"head_center": ref},
+            episode_id="equal",
+            tick=0,
+            time_ns=0,
+            decision_ns=0,
+            clock_id="test",
+        )
 
 
 def test_exact_duplicate_body_rpc_is_not_executed_twice():

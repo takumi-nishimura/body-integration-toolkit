@@ -17,7 +17,8 @@ from .control import (
     SESSION_RECORD_MESSAGE,
     WORKFLOW_SHUTDOWN_RECORD,
 )
-from .messages import WorkflowMessageError, require_envelope
+from .messages import WorkflowMessageError, require_envelope, same_scalar
+from .camera_reference import validate_camera_reference, valid_digest, valid_path
 from .replay import CanonicalReplayEvidenceTracker
 
 RECORD_RECEIPT_MESSAGE = "record_receipt"
@@ -28,23 +29,6 @@ class _RecordRejected(SessionError):
 
 
 RecordRejected = _RecordRejected
-
-
-def _valid_digest(value: object) -> bool:
-    return (
-        isinstance(value, str)
-        and len(value) == 64
-        and all(character in "0123456789abcdef" for character in value)
-    )
-
-
-def _valid_path(value: object) -> bool:
-    return (
-        isinstance(value, str)
-        and bool(value)
-        and not value.startswith("/")
-        and ".." not in value.split("/")
-    )
 
 
 def body_shutdown_complete(evidence: dict[str, Any]) -> bool:
@@ -133,7 +117,7 @@ def validate_record_receipt(
         "tick": message.get("tick"),
     }
     for key, expected in checks.items():
-        if receipt.get(key) != expected:
+        if not same_scalar(receipt.get(key), expected):
             raise SessionError(
                 f"record receipt {key} mismatch for {sequence}: "
                 f"expected {expected!r}, received {receipt.get(key)!r}"
@@ -449,31 +433,13 @@ class WorkflowRecordStream:
             raise WorkflowMessageError("a camera record needs episode_id and tick")
         capture_id = f"{episode}/{tick}"
         for camera, ref in frames.items():
-            if not isinstance(ref, dict):
-                raise WorkflowMessageError("camera frame reference must be an object")
-            expectations = {
-                "camera_id": camera,
-                "capture_id": capture_id,
-                "frame_id": f"{capture_id}/{camera}",
-                "source_time_ns": record.get("time_ns"),
-                "available_time_ns": record.get("decision_ns"),
-                "encoding": "rgb8",
-            }
-            for key, expected in expectations.items():
-                if ref.get(key) != expected:
-                    raise WorkflowMessageError(
-                        f"camera reference {key} does not match its tick"
-                    )
-            if not isinstance(ref.get("clock_id"), str) or not ref["clock_id"]:
-                raise WorkflowMessageError("camera reference needs a clock")
-            if not _valid_path(ref.get("path")):
-                raise WorkflowMessageError("camera reference path is invalid")
-            if type(ref.get("width")) is not int or ref["width"] < 1:
-                raise WorkflowMessageError("camera reference width is invalid")
-            if type(ref.get("height")) is not int or ref["height"] < 1:
-                raise WorkflowMessageError("camera reference height is invalid")
-            if not _valid_digest(ref.get("rgb_sha256")):
-                raise WorkflowMessageError("camera reference image digest is invalid")
+            validate_camera_reference(
+                camera,
+                ref,
+                capture_id=capture_id,
+                time_ns=record.get("time_ns"),
+                decision_ns=record.get("decision_ns"),
+            )
 
     def accept_record(self, message: dict[str, Any]) -> list[dict[str, Any]]:
         if self._terminal_seen:
@@ -564,9 +530,9 @@ class WorkflowRecordStream:
             or frame["control_sequence"] < 0
         ):
             raise WorkflowMessageError("camera frame needs a control_sequence")
-        if not _valid_path(frame.get("path")):
+        if not valid_path(frame.get("path")):
             raise WorkflowMessageError("camera frame path is invalid")
-        if not _valid_digest(frame.get("rgb_sha256")):
+        if not valid_digest(frame.get("rgb_sha256")):
             raise WorkflowMessageError("camera frame image digest is invalid")
         self._validate_image(frame, image)
         frame_id = frame["frame_id"]
@@ -598,7 +564,7 @@ class WorkflowRecordStream:
             "height",
             "rgb_sha256",
         ):
-            if frame.get(key) != ref.get(key):
+            if not same_scalar(frame.get(key), ref.get(key)):
                 raise WorkflowMessageError(
                     f"camera payload {key} does not match the record reference"
                 )
