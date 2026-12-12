@@ -84,14 +84,16 @@ uv run --no-sync body-integration inspect runs/first
 
 ## 単腕で2つの制御器を融合する
 
-[単腕の実行例](examples/single_arm.py)は，直立xArm7とグリッパーのMuJoCoモデルに机を追加する．リポジトリルートで `uv sync --frozen --extra sim` を済ませ，次を実行する．画面なしで動作し，終了時に成否，シミュレーション時間，最終位置誤差をJSONで出力する．
+[単腕の実行例](examples/single_arm.py)は，[標準の双腕構成](configs/bodies/dual_xarm7.yaml)に机を追加し，片腕だけで課題を行う．左右の腕，グリッパー，フレーム，首と頭部カメラをすべて読み込む．リポジトリルートで `uv sync --frozen --extra sim` を済ませ，次を実行する．画面なしで動作し，終了時に成否，シミュレーション時間，最終位置誤差をJSONで出力する．
 
 ```sh
 uv run --frozen --no-sync python examples/single_arm.py reach
-uv run --frozen --no-sync python examples/single_arm.py pick-place --fast-weight 0.5
+uv run --frozen --no-sync python examples/single_arm.py pick-place --arm right_arm --fast-weight 0.5
 ```
 
-両制御器は同じ実測手先位置から，目標に向かう並進速度を計算する．`fast` は比例制御（上限190 mm/s），`damped` は実測速度で減速するPD制御（上限120 mm/s）．各入力を10 msごとに積算し，標準の `WeightedFusion` で増分を合成する．`--fast-weight` は0でPD単独，0.5で等重み，1で比例単独となる．姿勢は初期姿勢を維持し，指の開閉は課題の段階に従う．
+既定は左腕（`--arm left_arm`）．`--arm right_arm` で右腕を選ぶと，到達目標と把持位置が左右反転する．配置先は両腕とも机の中央付近で共通．待機腕は初期関節指令と開いた指を維持し，両腕の重力・速度依存力を補償する．待機腕の手先が初期位置から1 mm以上動いた場合は失敗とする．
+
+両制御器は同じ実測手先位置から，目標に向かう並進速度を計算する．`fast` は比例制御（上限190 mm/s），`damped` は実測速度で減速するPD制御（上限120 mm/s）．各入力を10 msごとに積算し，標準の `WeightedFusion` で増分を合成する．`--fast-weight` は0でPD単独，0.5で等重み，1で比例単独となる．到達では初期姿勢を維持する．把持では両制御器が同じ回転入力を与え，接近中の1.5秒間で手首を下向きにする．指の開閉は課題の段階に従う．
 
 - `reach` ではフランジのTCPが目標から2 mm以内，速度10 mm/s未満の状態を150 ms維持する．
 - `pick-place` では一辺44 mm，質量55 gの自由物体を把持し，水平移送中は両指の接触と初期位置から50 mmを超える持ち上げを毎制御tickで確認する．開放・退避後，机だけに接触し，中心が目標から10 mm以内，並進速度10 mm/s未満の状態を150 ms維持すると成功する．
@@ -103,7 +105,7 @@ uv run --frozen --no-sync python examples/single_arm.py pick-place --fast-weight
   --trace runs/trial-75.jsonl --video runs/trial-75.mp4
 ```
 
-動画左上は各提案速度の大きさと融合後の変位を制御周期で割った大きさを示す．JSONLには制御前後の位置と時刻，各提案速度，融合重み，融合増分，指令位置を記録する．最初のtickは入力基準を初期化するため増分がゼロになる．物体の位置と接触先は物理更新後の値である．
+動画左上は各提案速度の大きさと融合後の変位を制御周期で割った大きさを示す．JSONLには操作腕，待機腕の手先のずれ，目標姿勢，制御前後の位置と時刻，各提案速度，融合重み，融合増分，指令位置を記録する．最初のtickは入力基準を初期化するため増分がゼロになる．物体の位置と接触先は物理更新後の値である．
 
 この例は接触課題専用のシミュレーションであり，標準の身体モデル生成，融合器，IKを使い，MuJoCoの関節サーボを直接駆動する．実機接続，標準バックエンドの一括経路認証，標準セッションの再生には対応しない．
 
