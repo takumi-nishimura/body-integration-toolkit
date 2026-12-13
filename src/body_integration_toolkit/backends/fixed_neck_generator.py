@@ -11,7 +11,7 @@ from __future__ import annotations
 import argparse
 import re
 from dataclasses import dataclass
-from math import cos, radians, sin
+from math import cos, isclose, radians, sin
 from pathlib import Path
 from typing import Any, cast
 
@@ -31,6 +31,39 @@ BODY_YAML = ROOT / "configs" / "bodies" / "physical_configurations.yaml"
 FLANGE_TARGET_XZ = (0.2, 0.2)
 NECK_BASE_HEIGHT_M = 1.346
 BRACKET_OFFSET_M = 0.010
+NUMBER_TOKEN = re.compile(
+    r"(?<![A-Za-z0-9_.])[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
+)
+
+
+def generated_output_matches(
+    actual: str, expected: str, *, rtol: float = 1e-9, atol: float = 1e-12
+) -> bool:
+    """Compare generated text structurally while allowing solver roundoff."""
+    actual_numbers = list(NUMBER_TOKEN.finditer(actual))
+    expected_numbers = list(NUMBER_TOKEN.finditer(expected))
+    if len(actual_numbers) != len(expected_numbers):
+        return False
+    actual_position = 0
+    expected_position = 0
+    for actual_number, expected_number in zip(
+        actual_numbers, expected_numbers, strict=True
+    ):
+        if (
+            actual[actual_position : actual_number.start()]
+            != expected[expected_position : expected_number.start()]
+        ):
+            return False
+        if not isclose(
+            float(actual_number.group()),
+            float(expected_number.group()),
+            rel_tol=rtol,
+            abs_tol=atol,
+        ):
+            return False
+        actual_position = actual_number.end()
+        expected_position = expected_number.end()
+    return actual[actual_position:] == expected[expected_position:]
 
 
 @dataclass(frozen=True)
@@ -300,6 +333,12 @@ def main() -> None:
     for path, expected in outputs.items():
         actual = path.read_text(encoding="utf-8") if path.exists() else None
         if actual == expected:
+            continue
+        if (
+            args.check
+            and actual is not None
+            and generated_output_matches(actual, expected)
+        ):
             continue
         changed.append(path)
         if not args.check:

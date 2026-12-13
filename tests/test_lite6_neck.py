@@ -67,18 +67,32 @@ def test_camera_mount_pose_lowers_the_flange_and_is_parallel_to_the_view():
     assert position[2] + 1.346 == pytest.approx(1.546, abs=2e-8)
 
 
+def test_generated_neck_pose_comparison_tolerates_solver_roundoff():
+    from body_integration_toolkit.backends.fixed_neck_generator import (
+        generated_output_matches,
+    )
+
+    expected = '<geom pos="0.2 1" quat="1 0 0 0"/>'
+    equivalent = '<geom pos="0.20000000000005 1.0" quat="1.0000000000000 0 0 0"/>'
+    different = '<geom pos="0.20000001 1.0" quat="1.0000000000000 0 0 0"/>'
+    assert generated_output_matches(equivalent, expected)
+    assert not generated_output_matches(different, expected)
+    assert not generated_output_matches('<geom pos="0.2 1"/>', expected)
+
+
 def test_generated_neck_pose_files_are_current():
     from body_integration_toolkit.backends.fixed_neck_generator import (
         BODY_YAML,
         NECK_XML,
         POSE_PY,
         configured_pitch,
+        generated_output_matches,
         render_outputs,
     )
 
     _, outputs = render_outputs(configured_pitch())
     for path in (NECK_XML, POSE_PY, BODY_YAML):
-        assert path.read_text(encoding="utf-8") == outputs[path]
+        assert generated_output_matches(path.read_text(encoding="utf-8"), outputs[path])
 
 
 def test_upstream_lite6_checksum_manifest_is_complete_and_matches():
