@@ -1,7 +1,13 @@
 """Headless checks for the single-arm exploration example."""
 
 import json
+import sys
+from contextlib import ExitStack, nullcontext
 from importlib import import_module
+from io import BytesIO
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -70,6 +76,52 @@ def test_pick_place_requires_transport_and_stationary_release(active, idle):
 def test_invalid_blend_is_rejected_before_simulation(weight):
     with pytest.raises(ValueError, match="weight"):
         task.run("reach", weight)
+
+
+def test_cli_rejects_invalid_weight_before_creating_outputs(
+    tmp_path, monkeypatch, capsys
+):
+    output = tmp_path / "new" / "trace.jsonl"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["single_arm.py", "reach", "--fast-weight", "nan", "--trace", str(output)],
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        task.main()
+
+    assert exc.value.code == 2
+    assert "--fast-weight" in capsys.readouterr().err
+    assert not output.parent.exists()
+
+
+def test_video_passes_relative_filename_to_ffmpeg_as_local_path(tmp_path, monkeypatch):
+    pytest.importorskip("PIL")
+    monkeypatch.chdir(tmp_path)
+    renderer = Mock()
+    renderer.render.return_value = np.zeros((480, 640, 3), dtype=np.uint8)
+    monkeypatch.setattr(task.mj, "Renderer", Mock(return_value=nullcontext(renderer)))
+    process = SimpleNamespace(stdin=BytesIO(), returncode=0)
+    popen = Mock(return_value=nullcontext(process))
+    monkeypatch.setattr(task.subprocess, "Popen", popen)
+    path = Path("trial:release.mp4")
+    row = {
+        "tick": 0,
+        "active_arm": "left_arm",
+        "phase": "reach",
+        "weights": {"fast": 0.5, "damped": 0.5},
+        "fast_m_s": [0, 0, 0],
+        "damped_m_s": [0, 0, 0],
+        "delta_m": [0, 0, 0],
+    }
+
+    with ExitStack() as stack:
+        write = task.video_frame_writer(path, stack)
+        write(None, SimpleNamespace(time=0.01), row)
+
+    assert popen.call_args.args[0][-1] == str(tmp_path / path)
+    assert process.stdin.tell() == 480 * 640 * 3
 
 
 def test_right_reach_and_idle_drift_check():

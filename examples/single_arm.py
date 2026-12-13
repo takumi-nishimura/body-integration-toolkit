@@ -374,7 +374,7 @@ def video_frame_writer(path: Path, stack: ExitStack):
                         "yuv420p",
                         "-movflags",
                         "+faststart",
-                        str(path),
+                        str(path.absolute()),
                     ],
                     stdin=subprocess.PIPE,
                 )
@@ -436,6 +436,8 @@ def main():
         "--video", type=Path, help="Render an MP4 (requires desktop OpenGL and ffmpeg)"
     )
     args = parser.parse_args()
+    if not 0 <= args.fast_weight <= 1:
+        parser.error("--fast-weight must be in [0, 1]")
     if args.video and args.video.suffix.lower() != ".mp4":
         parser.error("--video requires an .mp4 path")
     if args.video and args.trace and args.video.resolve() == args.trace.resolve():

@@ -754,9 +754,6 @@ class MujocoBackend:
             )
         return _BoundedRolloutDiagnostic(True)
 
-    def _rollout_validated(self, goals) -> bool:
-        return self._rollout_diagnostic(goals).valid
-
     def _hand_batch_rejection_reason(self) -> str:
         if not self._hands:
             return ""

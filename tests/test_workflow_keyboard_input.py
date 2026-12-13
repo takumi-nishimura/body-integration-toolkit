@@ -32,11 +32,14 @@ def test_held_rearm_respects_the_requested_targets():
     assert not rearm_requested(frame, "right_arm", held=True)
 
 
-def test_finite_script_origin_gripper_samples_and_validation_injection_origin():
-    script = load_participant_script(ROOT / "examples/participant_script_a.json")
+@pytest.mark.parametrize("operator", ["A", "B"])
+def test_finite_script_origin_gripper_samples_and_validation_injection_origin(operator):
+    script = load_participant_script(
+        ROOT / f"examples/participant_script_{operator.lower()}.json"
+    )
     ex = Experiment.load(CONFIG)
     runtime = ParticipantTerminalRuntime(
-        "A",
+        operator,
         "test",
         ex.arm_ids,
         dataflow_id="flow",

@@ -286,13 +286,6 @@ def _ordered_controller(controller: dict) -> dict:
     return {key: deepcopy(controller[key]) for key in _CONTROLLER_KEY_ORDER}
 
 
-def _legacy_control_parameters(controller: dict) -> dict:
-    """Expose weighted-fusion parameters to the current control runtime."""
-    return {
-        key: deepcopy(controller[key]) for key in ("mode", *_CONTROL_PARAMETER_KEYS)
-    }
-
-
 def _expand_input_profile(entry: Any, profiles: dict[str, dict]) -> dict:
     if not isinstance(entry, dict) or "input_profile" not in entry:
         return deepcopy(entry)

@@ -4,9 +4,11 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .ruff_cache/
+/dist/
 
 # Session recordings and measurement artifacts (regenerable)
 runs/
+/out/
 
 # Keep only the local converter project, never its environment or datasets.
 tools/lerobot/*
