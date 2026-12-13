@@ -33,7 +33,7 @@
 | 積分の基準 | 前回の目標姿勢を既定とし，実測姿勢を基準とする方式も選択できる |
 | VR | Unityを初期の実装対象とする．接続方式の詳細は現時点で決めない |
 | 物理シミュレータ | MuJoCoを基本とし，肩位置に横向きに取り付けたxArm7を2台用いる人間型配置の双腕モデルと，その操作・融合動作を目視できるシミュレーション例を初期実装で提供する |
-| モーションキャプチャ接続 | `optitrack-motive-client`を活用する．必要なdora-rs対応更新とバッファリングを上流へのPRとして扱う |
+| モーションキャプチャ接続 | `optitrack-motive-client`のPython APIから最新の剛体フレームを取得する．上流のDora可視化例の更新や有界履歴の追加が必要になった場合は，上流へのPRとして扱う．確認した上流の状態は[設計書8.1節](DESIGN.md#81-optitrackの共有受信mocap_sourceとアーム別剛体対応)を参照する |
 | 学習用データ | LeRobotDatasetへの記録または変換を初期開発で実装する |
 | 開発運用 | 研究者がフォークして実験用実装を追加し，共通化が必要な変更をPRで還流する |
 
@@ -300,6 +300,6 @@ AC-11は段階追加の受入条件であり，固定カメラによる初期経
 要求の根拠は，本リポジトリの作成に先立つ身体融合研究環境の要件議論である．外部資料は採用技術の仕様を確認するために用いるものであり，本書の実装完了を裏付けるものではない．以下は2026-12-03に確認した参照先である．
 
 - [Dora Dataflow YAML](https://dora-rs.ai/dora/concepts/dataflow-yaml.html)
-- [optitrack-motive-client](https://github.com/takumi-nishimura/optitrack-motive-client)
+- OptiTrackの最新フレーム取得APIとSDK要件は，2026-12-13に上流の固定版で再確認した．[optitrack-motive-client README](https://github.com/takumi-nishimura/optitrack-motive-client/blob/3396071ec6d2d14d3687681ada426c03b77f75e9/README.md)
 - [LeRobotDataset v3.0](https://huggingface.co/docs/lerobot/en/lerobot-dataset-v3)
 - [MuJoCo Overview](https://mujoco.readthedocs.io/en/stable/overview.html)

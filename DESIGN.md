@@ -554,13 +554,13 @@ flowchart LR
 
 各参加者の`teleop/mocap.py`は，実験設定の`participants.<id>.teleoperator.targets`（`left_arm`，`right_arm`ごとの剛体名または剛体ID，必要なら座標オフセット）に従って該当剛体だけを抽出し，`participant_pose`へ正規化する．混合構成では，一部の参加者が共通の`mocap_source`，他の参加者が`teleop/keyboard.py`・`teleop/xr_controller.py`・`policies/`・別系統のモーションキャプチャを使い，独立した世代・欠測・遅延を持つことを通常ケースとする．
 
-OptiTrack／NatNetの受信は`optitrack-motive-client`を再利用する．確認した既存READMEでは，Rigid Bodyの受信，最新フレーム取得，追跡有効性，Motive時刻，ローカル受信時刻等が説明されている［S6］．Skeletonや手指関節の取得まで実装済みとは仮定せず，必要な場合に別途確認・追加する．
+OptiTrack／NatNetの受信には`optitrack-motive-client`のPython APIを使い，NatNet処理は上流クライアントに集約する．`mocap_stream.py`は`OptiTrackClient`の`start()`，`latest_frame()`，`close()`を使い，受信した剛体を1フレームにまとめて取り出す．上流の`main`は最新1フレームを保持し，受信側の連番，Motiveのフレーム番号・時刻，ローカル受信時刻，剛体ごとの追跡有効性を返す．対応範囲はRigid Bodyで，ライブ受信にはPython 3.12以降とNatNet SDKが必要である［S6］．Skeletonや手指関節の取得が必要な場合は，必要な受信機能を別途確認する．
 
-本リポジトリのアダプタでは，受信値を共通契約へ変換し，操作者ごと・制御tickごとの最新1つの正準サンプルを作るものとする．受信時には単一の受信PC時計で真の到着時刻を打刻し，正準サンプルの論理時刻へ引き継ぐ．Motive等の取得時刻やフレームレートは制御計算に使わず，遅延分析やカメラ画像との相互照合のためのメタデータ・来歴として記録する．正準化前の全パケットや正確な到着順の網羅的記録は共通基盤の非目標とするが，受信スレッドを画像符号化やログ保存でブロックせず，受信側・読出し側・保存側の有界バッファと欠損の計数を区別する．ローカル連番から分かるバッファ脱落と，Motive側のフレーム番号の欠損を同じ件数として扱わない．
+本リポジトリのアダプタでは，受信値を共通契約へ変換し，操作者ごと・制御tickごとの最新1つの正準サンプルを作るものとする．SDKがフレームを解釈した後，受信コールバックの入口で上流クライアントが打刻する受信PCの単調時計時刻を，正準サンプルの論理時刻へ引き継ぐ．Motive等の取得時刻やフレームレートは制御計算に使わず，遅延分析やカメラ画像との相互照合のためのメタデータ・来歴として記録する．正準化前の全パケットや正確な到着順の網羅的記録は共通基盤の非目標とするが，受信スレッドを画像符号化やログ保存でブロックせず，受信側・読出し側・保存側の有界バッファと欠損の計数を区別する．現行のアダプタは，上流のローカル連番から読み飛ばしたフレームを`receiver_skipped`に，取得したフレーム間のMotive番号の欠番を`motive_frame_gap`に記録する．同じフレームが両方の計数に含まれ得る．
 
-最新の安定版dora-rsへの対応と必要なバッファリングは，上流リポジトリへのPRで進める．dora-rsのCLI，Python API，サンプルノードの依存を互換性のある組合せへ更新し，依存解決，起動，送受信，停止を検証して固定する．本リポジトリにNatNet処理の別実装を複製しない．
+2026-12-13の確認時点で，上流の`main`は［S6］の固定コミットから進んでおらず，配布タグとGitHubリリースは0件だった．上流のDora可視化例はCLI・Python API・`dora-rerun`が`0.5.0`である［S6］．クライアント本体にはDoraへの依存を指定せず，本リポジトリではCLIとPython APIを`1.1.0`に固定した`mocap_source`ノードからクライアントを呼ぶ．上流のDora可視化例や履歴の変更が必要な場合は，上流のPRで扱い，Dora対応の更新時には依存解決，起動，送受信，停止を検証して固定する．
 
-2026-12-03時点で確認した[上流Draft PR #1](https://github.com/takumi-nishimura/optitrack-motive-client/pull/1)は，有界履歴と複数フレーム読出しの追加を含むが，dora-rsの依存更新，追加試験の実行，連続記録ノード，実機確認は未完了としている［S7］．初期実装ではマージ・検証状態を再確認し，未統合の提案を検証済み依存として扱わない．
+上流Draft PR #1は2026-12-10に未マージでクローズされた［S7］．PRのコミットには，既定容量1の有界履歴，読出し側ごとのカーソルを使う`read_frames(after=…, timeout=…)`，履歴からの脱落数`missed_frames`がある．Dora依存の更新と連続記録ノードはPRの差分に含まれず，本リポジトリの`mocap_source`は最新フレームの読出しを使う．Motive実機での受信と連続記録は未検証である．
 
 ### 8.2 カメラ取得と可動台
 
@@ -793,13 +793,13 @@ dora-rsのCLIと各言語API，数値計算，機器SDK，MuJoCo，LeRobotの対
 
 ## 15．技術資料と確認範囲
 
-以下は2026-12-03に確認した技術資料である．可変の公式ドキュメントは将来変わるため，実装時には採用版のURL・commit・ロックを残す．本書の制御方式と契約は要件議論を具体化した設計であり，以下の資料が方式全体の性能を保証するものではない．
+以下は2026-12-03に確認した技術資料である．OptiTrackの参照［S6，S7］は2026-12-13に再確認した．可変の公式ドキュメントは将来変わるため，実装時には採用版のURL・commit・ロックを残す．本書の制御方式と契約は要件議論を具体化した設計であり，以下の資料が方式全体の性能を保証するものではない．
 
 - **S1**：[Dora Dataflow YAML](https://dora-rs.ai/dora/concepts/dataflow-yaml.html)．ノード，入出力，実行設定の定義を確認した．
 - **S2**：[MuJoCo Overview](https://mujoco.readthedocs.io/en/stable/overview.html)．物理計算，MJCF／URDF，モデルと実行状態の分離を参照した．
 - **S3**：[Unityの回転と向き](https://docs.unity3d.com/ja/current/Manual/QuaternionAndEulerRotationsInUnity.html)．Unityの座標系と回転表現を参照した．通信方式の選定資料ではない．
 - **S4**：[SciPy Rotation.as_rotvec](https://docs.scipy.org/doc/scipy/reference/generated/scipy.spatial.transform.Rotation.as_rotvec.html)，[Rotation.from_rotvec](https://docs.scipy.org/doc/scipy/reference/generated/scipy.spatial.transform.Rotation.from_rotvec.html)．回転ベクトルと単位を参照した．
 - **S5**：[xArm Python SDK](https://github.com/xArm-Developer/xArm-Python-SDK)．状態取得とreport callbackのAPIを参照した．実機の時間特性は未測定である．
-- **S6**：[optitrack-motive-client README，固定版](https://github.com/takumi-nishimura/optitrack-motive-client/blob/3396071ec6d2d14d3687681ada426c03b77f75e9/README.md)．Rigid Body，取得API，時刻，追跡有効性を確認した．
-- **S7**：[optitrack-motive-client Draft PR #1](https://github.com/takumi-nishimura/optitrack-motive-client/pull/1)，[確認したhead](https://github.com/takumi-nishimura/optitrack-motive-client/tree/223277a0b69ccab07d7808f082fc3caee4349678)．有界履歴の変更と未完了項目を確認した．この文書の作成ではコード試験を行っていない．
+- **S6**：OptiTrack上流`main`の固定版．受信契約とDora可視化例の依存を確認した．[README](https://github.com/takumi-nishimura/optitrack-motive-client/blob/3396071ec6d2d14d3687681ada426c03b77f75e9/README.md)，[受信クライアント](https://github.com/takumi-nishimura/optitrack-motive-client/blob/3396071ec6d2d14d3687681ada426c03b77f75e9/src/optitrack_motive_client/client.py)，[Python依存](https://github.com/takumi-nishimura/optitrack-motive-client/blob/3396071ec6d2d14d3687681ada426c03b77f75e9/pyproject.toml)，[Dora CLIの手順](https://github.com/takumi-nishimura/optitrack-motive-client/blob/3396071ec6d2d14d3687681ada426c03b77f75e9/examples/dora/README.md)
+- **S7**：クローズ済みの上流Draft PRと有界履歴の固定差分．[PR #1](https://github.com/takumi-nishimura/optitrack-motive-client/pull/1)，[PRのコミット](https://github.com/takumi-nishimura/optitrack-motive-client/commit/223277a0b69ccab07d7808f082fc3caee4349678)
 - **S8**：[LeRobotDataset v3.0](https://huggingface.co/docs/lerobot/en/lerobot-dataset-v3)．データ形式，公式ローダー，生成時の終了処理を参照した．変換コードは本書の作成対象に含まれない．
