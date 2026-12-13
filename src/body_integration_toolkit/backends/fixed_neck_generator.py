@@ -32,8 +32,9 @@ FLANGE_TARGET_XZ = (0.2, 0.2)
 NECK_BASE_HEIGHT_M = 1.346
 BRACKET_OFFSET_M = 0.010
 NUMBER_TOKEN = re.compile(
-    r"(?<![A-Za-z0-9_.])[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
+    r"(?<![A-Za-z0-9_.])[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?"
 )
+INTEGER_TOKEN = re.compile(r"[-+]?[0-9]+\Z")
 
 
 def generated_output_matches(
@@ -54,9 +55,16 @@ def generated_output_matches(
             != expected[expected_position : expected_number.start()]
         ):
             return False
-        if not isclose(
-            float(actual_number.group()),
-            float(expected_number.group()),
+        actual_token = actual_number.group()
+        expected_token = expected_number.group()
+        if INTEGER_TOKEN.fullmatch(actual_token) or INTEGER_TOKEN.fullmatch(
+            expected_token
+        ):
+            if actual_token != expected_token:
+                return False
+        elif not isclose(
+            float(actual_token),
+            float(expected_token),
             rel_tol=rtol,
             abs_tol=atol,
         ):

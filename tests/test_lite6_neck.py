@@ -73,11 +73,18 @@ def test_generated_neck_pose_comparison_tolerates_solver_roundoff():
     )
 
     expected = '<geom pos="0.2 1" quat="1 0 0 0"/>'
-    equivalent = '<geom pos="0.20000000000005 1.0" quat="1.0000000000000 0 0 0"/>'
-    different = '<geom pos="0.20000001 1.0" quat="1.0000000000000 0 0 0"/>'
+    equivalent = '<geom pos="0.20000000000005 1" quat="1 0 0 0"/>'
+    different = '<geom pos="0.20000001 1" quat="1 0 0 0"/>'
+    retyped_integer = '<geom pos="0.2 1.0" quat="1 0 0 0"/>'
+    unicode_digits = '<geom pos="٠.٢ 1" quat="1 0 0 0"/>'
     assert generated_output_matches(equivalent, expected)
     assert not generated_output_matches(different, expected)
+    assert not generated_output_matches(retyped_integer, expected)
+    assert not generated_output_matches(unicode_digits, expected)
     assert not generated_output_matches('<geom pos="0.2 1"/>', expected)
+    assert not generated_output_matches(
+        '<numeric size="60e-1"/>', '<numeric size="6"/>'
+    )
 
 
 def test_generated_neck_pose_files_are_current():
