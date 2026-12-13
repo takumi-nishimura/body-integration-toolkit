@@ -30,7 +30,9 @@ nodes:
     inputs:
       aligned_input: align/aligned_input
       body_result: backend/body_result
-      record_receipt: recorder/record_receipt
+      record_receipt:
+        source: recorder/record_receipt
+        queue_policy: backpressure
     outputs: [control_receipt, fusion_candidate, body_request, record]
   - id: backend
     path: ../nodes/backends/sim/mujoco.py

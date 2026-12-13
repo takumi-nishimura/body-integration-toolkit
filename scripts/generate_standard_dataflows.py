@@ -175,7 +175,10 @@ def build_standard_dataflow(
                 "inputs": {
                     "aligned_input": "align/aligned_input",
                     "body_result": "backend/body_result",
-                    "record_receipt": "recorder/record_receipt",
+                    "record_receipt": {
+                        "source": "recorder/record_receipt",
+                        "queue_policy": "backpressure",
+                    },
                 },
                 "outputs": _output_ports(
                     "control_receipt", "fusion_candidate", "body_request", "record"

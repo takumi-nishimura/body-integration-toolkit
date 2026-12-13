@@ -153,6 +153,17 @@ def test_dataflow_comparison_reports_every_required_structural_field(tmp_path):
     )
 
 
+@pytest.mark.parametrize("relative_path", DATAFLOW_BASELINE_FILES)
+def test_record_receipt_inputs_use_backpressure(relative_path):
+    descriptor = load_dataflow(ROOT / relative_path)
+    receipt = dataflow_node(descriptor, "controller")["inputs"]["record_receipt"]
+
+    assert receipt == {
+        "source": "recorder/record_receipt",
+        "queue_policy": "backpressure",
+    }
+
+
 def test_assert_dataflow_files_equivalent_reports_the_difference_path(tmp_path):
     reference = ROOT / "dataflows/mock.yml"
     descriptor = _copy_with_absolute_paths(reference)
