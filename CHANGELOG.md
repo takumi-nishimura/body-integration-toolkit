@@ -1,8 +1,30 @@
 # 変更履歴
 
-研究用フォークが共通基盤を更新するときに確認する，利用手順・動作・互換性の変更を記録する．
+ソースから使い始める人と，共通基盤を更新する研究用フォーク向けに，利用手順・動作・互換性の変更を記録する．
 
 ## Unreleased
+
+## v0.1.0
+
+合成入力で一人操作と二者融合を実行し，身体への指令と観測を同じセッションに記録できる初版．ソースを取得したら，[実機・画面なしの最初の試行](README.md#最初の試行実機画面なし)で，模擬身体の実行から `inspect` による記録検査まで試せる．
+
+### 主な機能
+
+- **配布**　標準設定，MuJoCoのモデルと第三者ライセンスをwheelに同梱した．[別の研究プロジェクトで使う手順](README.md#別の研究プロジェクトから使う)を参照．
+- **入力と融合**　実験YAMLで参加者ごとの入力と腕ごとの重みを設定し，共通座標上の並進・回転の増分を融合する．標準の制御周期は10 ms（100 Hz）．dora-rsの標準フローには，入力ノードや融合器を交換する例を同梱する．[実験設定とデータフロー](README.md#実験設定スキーマ)
+- **MuJoCo**　横付け双腕xArm7を合成入力やキーボードで操作し，グリッパー，模擬ステレオカメラと仮想中央視点を使える．[単腕例](examples/single_arm.py)では，同じ双腕モデルの選んだ片腕に比例制御とPD制御の提案を融合し，画面なしで到達・ピック＆プレースを試せる．
+- **記録・再実行・変換**　セッション形式v3に入力・指令結果・観測・設定・資産の識別情報を残し，`inspect` でハッシュと試行構造を検査する．確定したセッションの正準入力はdora-rsの再生フローで再供給できる．[LeRobot変換器](tools/lerobot/)は独立したuv環境で，ローカルのLeRobotDataset v3を生成する．
+
+### 開発版からの移行
+
+- 実験設定の `inputs:` と `control:` を `participants` と `controller`（または `control_condition`）へ移行する．doraの旧2段bridge構成は，参加者ノードから `align` へ `participant_pose` を直接送る構成に移行する．旧producer IDの `fusion` と `body` は `controller` と `backend` に対応する．[データフローとメッセージ契約](docs/dora-workflow.md)
+- `body-integration replay` と `rerun` は[正準入力の再実行](README.md#記録入力のcanonical-replay)へ，`playback` は[LeRobot変換後の閲覧](README.md#記録とデータ変換)へ移行する．記録の完結性と構造の確認には `body-integration inspect` を使う．確定した形式v1・v2のログは引き続き検証・読込みできる．
+
+### 検証範囲
+
+初回手順で確認するのは，模擬身体またはMuJoCoを使った装置なしの実行と記録である．xArm SDKバックエンドとMotive入力経路はソースに含む．実機xArm7の送信・停止と安全条件，OptiTrack実機での受信，Unity・HMD・触覚提示，実カメラの取得・校正は装置を使う構成ごとに受入検証が必要である．[対象と実機検証](README.md#v010の対象と実機検証)
+
+## v0.1.0までの開発履歴
 
 - [単腕の到達・ピック&プレース例](examples/single_arm.py)を追加した．標準の双腕モデルで左腕を操作し，`--arm right_arm` で右腕に切り替える．従来の直立モデルの結果とは初期姿勢と目標位置が異なる．
 
@@ -28,7 +50,7 @@
 
 - 標準の融合・指令周期を100 Hz（10 ms）に変更した．同梱デモの試行時間と毎秒の移動上限を維持し，旧記録の再生用に20 ms・40 ms条件を残した．
 
-### 破壊的変更：v0.7 modular architecture
+### 設計版v0.7の構成変更
 
 - 実験設定を `participants` スキーマへ移行した．各参加者には `teleoperator`，`policy`，`source` のいずれか一つを割り当て，共有入力ストリームは `streams` に宣言する．旧 `inputs:` と旧 `control:` キーは受理されない．繰り返し使う入力は `experiment_compositions.yaml` の `input_profiles` から `input_profile` で参照する．
 - 標準doraフローを，入力側のbridgeを挟まない1段構成へ変更した．参加者側ノードは `nodes/teleop/`，`nodes/policies/`，`nodes/sources/` に整理され，共通の `participant_pose` を直接 `align` へ供給する．旧 `workflow_*` ノード名と `participant_controller`，`participant_terminal`，`participant_synthetic` などの二人用端末構成ノードは廃止された．

@@ -1,17 +1,58 @@
 # body-integration-toolkit
 
-複数の操作者が一つの身体を動かす研究のためのPythonツールキット．各操作者の手先の並進差分と相対回転を共通座標で融合し，身体に送った指令と観測した状態を同じ試行から取り出せる．合成入力，キーボード操作，模擬身体，MuJoCoの双腕xArm7，dora-rsによる1段データフロー構成を備える．OptiTrack・実機xArm7・HMD・実カメラの接続は後段に残る．
+複数の操作者が一つの身体を動かす研究のためのPythonツールキット．各操作者の手先の並進差分と相対回転を共通座標で融合し，身体に送った指令と観測した状態を同じ試行から取り出せる．
 
-v0.7では，実験主体（`Participant`）と入力生成手段を分けた modular architecture を使う．人間操作デバイスは `teleop/`，学習済み方策は `policies/`，決定的軌道と記録再生は `sources/` に置き，いずれも共通の `participant_pose` メッセージで `align` へ接続する．身体の駆動は `backend`，融合制御は `controller`，提示は独立した `feedback` ノードが担当する．旧2段bridge構成と旧 `inputs:` スキーマは廃止された．
+このREADMEでは **v0.1.0** のソース実行と別プロジェクトでの利用方法を扱う．[設計文書](DESIGN.md)の `v0.7` は設計の版番号である．利用者に影響する変更と開発版からの移行は[変更履歴](CHANGELOG.md#v010)，機能と受入条件は[要件定義](REQUIREMENTS.md)を参照．
 
-機能と受入条件の正本は[要件定義](REQUIREMENTS.md)，更新式と状態遷移は[設計](DESIGN.md)，利用者に影響する変更は[変更履歴](CHANGELOG.md)にある．
+## 最初の試行（実機・画面なし）
+
+Python 3.12とuvを用意し，取得したリポジトリのルート（`pyproject.toml`，`uv.lock`，`configs/` があるディレクトリ）で実行する．`uv sync` は同梱のロックファイルからソース実行用の `.venv` を作る．初回の依存取得にはネットワーク接続が必要な場合がある．
+
+```sh
+uv sync --locked --no-dev --python 3.12
+uv run --no-sync body-integration demo --output runs/first
+uv run --no-sync body-integration inspect runs/first
+```
+
+合成入力で，模擬左腕をAが単独で動かす `solo` と，Aの前方移動とBの上方移動を等重みで融合する `shared` を実行する．指令と，遅れて追従する模擬身体の観測は `runs/first/records.jsonl` に残る．
+
+`inspect` が終了コード `0` を返し，JSONに `"complete": true`，`"backend": "mock"` と2試行が出れば，記録のハッシュと構造の検査まで完了している．[検査結果の読み方](docs/inspection.md)
+
+再実行するときは，`demo` と `inspect` の両方で同じ未使用の出力先に変える．模擬身体の例にはMuJoCo，dora-rs，機器SDKが不要である．
+
+### 次に試すこと
+
+| 目的 | 手順 |
+| --- | --- |
+| 画面を開かず，MuJoCoで到達・把持を試す | [単腕で2つの制御器を融合する](#単腕で2つの制御器を融合する) |
+| 画面を見ながら両腕を操作する | [キーボードで双腕を動かす](#キーボードで双腕を動かす) |
+| 入力ノードや融合器を交換し，記録入力で再実行する | [dora-rsでの実行](#dora-rsでの実行) |
+| 記録をLeRobotDatasetへ変換する | [LeRobotへの変換](#lerobotへの変換) |
+
+### v0.1.0の対象と実機検証
+
+装置なしで試せる経路は，合成入力と模擬身体，MuJoCoの双腕・単腕例，キーボード操作と模擬カメラ，dora-rsでの記録・再実行，LeRobotへのローカル変換である．
+
+実機xArm用SDKバックエンド，共有Motive受信ソースと入力アダプタ，XR姿勢入力および提示のインターフェースがソースにある．xArmの送信・停止と安全条件，OptiTrackの実機ストリーム，Unity・HMDとの往復，触覚提示，実カメラの取得と校正は，使用する装置での受入検証が別途必要である．[入力・提示の構成](docs/participants.md) · [装置を含む受入条件](REQUIREMENTS.md)
+
+## 別の研究プロジェクトから使う
+
+共通の制御器や標準モデルを使うときは，このリポジトリのルートで `uv build` を実行する．`dist/` にソース配布物とwheelが生成される．[本体と同梱資産の利用条件](LICENSE.md)を確認し，wheelを利用先のuvプロジェクトの `wheels/` に置く．次のコマンドは**利用先のルート**で実行する．
+
+```sh
+uv add --python 3.12 --extra sim wheels/body_integration_toolkit-0.1.0-py3-none-any.whl
+uv run --no-sync body-integration demo --backend mujoco --config configs/experiments/dual_xarm7_demo.yaml --episode equal --output runs/check
+uv run --no-sync body-integration inspect runs/check
+```
+
+wheelには標準設定とMuJoCoモデルを含む．CLIは指定された `configs/...` が手元にあればそのファイルを優先し，なければ同梱設定を探す．研究を再現する際は，利用先の `uv.lock` と対応するwheelも保持する．単腕の実行例，doraのノード・データフロー，LeRobot変換器はソース一式から使う．
 
 ## キーボードで双腕を動かす
 
-リポジトリルートで次を実行する．左上の俯瞰で，肩の上に取り付けたZED Miniの筐体と双腕が見える．俯瞰の水色の枠は左手先，橙色の枠は右手先の位置制限を示す．枠内でも衝突などにより動作が制限される．右上は左右レンズの中点から見た映像，下段は左眼・右眼のステレオ映像である．ウィンドウにフォーカスを置いて `W` と `O` を同時に押すと，左手先が前へ，右手先が上へ動く．
+デスクトップでウィンドウを開ける環境を使い，リポジトリルートで次を実行する．左上の俯瞰で，肩の上に取り付けたZED Miniの筐体と双腕が見える．俯瞰の水色の枠は左手先，橙色の枠は右手先の位置制限を示す．枠内でも衝突などにより動作が制限される．右上は左右レンズの中点から見た映像，下段は左眼・右眼のステレオ映像である．ウィンドウにフォーカスを置いて `W` と `O` を同時に押すと，左手先が前へ，右手先が上へ動く．
 
 ```sh
-uv sync --frozen --extra sim
+uv sync --locked --no-dev --python 3.12 --extra sim
 uv run --no-sync body-integration keyboard
 ```
 
@@ -38,7 +79,7 @@ uv run --no-sync body-integration keyboard
 
 一つのセッションで複数試行を収録するには，実験YAMLの `episodes` に開始順で試行を並べる．キーボードでは `N` で現在の試行を終え，準備画面でもう一度 `N` を押して次を始める．身体は前の姿勢を引き継ぎ，操作者の入力基準と融合状態は試行ごとに初期化する．`Esc` でセッションを終了すると，残りの試行には `not_started` が記録される．[複数試行の操作と撮影設定](docs/camera-sessions.md)
 
-双腕の標準構成はZED Miniの公開外形と63 mmの基線を使う．既定のRGBは1視点672×376 pxで，WVGAの代表的な補正後焦点距離367 pxを使った平行ピンホールモデルである．光学的中心はLite 6名義先端へ置き，俯角54°は下方の双腕作業領域を見渡すためのシミュレーション設定で，カメラごとの内部・外部パラメータは試行ごとに保存する．筐体はキーボード操作と合成入力の双腕デモで共通である．[取付部の拡大画像](examples/zed_mini_housing.png) · [双腕のカメラ設定](configs/bodies/dual_xarm7.yaml) · [モデルの出典・ライセンス](models/zed_mini/) · [Stereolabsの校正・画角資料](https://support.stereolabs.com/articles/8809264540-what-is-the-camera-focal-length-and-field-of-view)
+双腕の標準構成はZED Miniの公開外形と63 mmの基線を使う．既定のRGBは1視点672×376 pxで，WVGAの代表的な補正後焦点距離367 pxを使った平行ピンホールモデルである．光学中心はLite 6のフランジから前方10 mm，俯角は58°とし，カメラごとの内部・外部パラメータは試行ごとに保存する．筐体はキーボード操作と合成入力の双腕デモで共通である．[取付部の拡大画像](examples/zed_mini_housing.png) · [双腕のカメラ設定](configs/bodies/physical_configurations.yaml) · [モデルの出典・ライセンス](models/zed_mini/) · [Stereolabsの校正・画角資料](https://support.stereolabs.com/articles/8809264540-what-is-the-camera-focal-length-and-field-of-view)
 
 保存先は起動時に端末に表示する．出力先を指定し，例えば10制御tickごと（既定の論理周期10 msで10 Hz）に3枚一組を保存するには，次を実行する．毎回新しいディレクトリを指定する．
 
@@ -64,31 +105,26 @@ uv run --no-sync body-integration keyboard \
 
 左右の手先の可動範囲は [身体構成](configs/bodies/physical_configurations.yaml) の各腕の `tcp_bounds_m` で設定する．座標は胴体基準のメートルである．標準設定の衝突余裕は20 mmで，指は全開閉範囲を含む．各tickで範囲外の候補を先に拒否し，範囲内の候補については左右の腕と固定フレームの干渉を送信前にまとめて調べる．判定が成立しなければ両腕とも送信を保留し，理由を試行ログに残す．モデルの余裕には実機の取付誤差や制動距離の実測値を含めていない．
 
-## 最初の試行
+## 模擬身体で追跡欠測とハンドを試す
 
-Python 3.12.11とuvを使う．以下はリポジトリルートで実行する．出力先には毎回新しいディレクトリを指定する．
+最初の試行と同じ依存関係で，入力を失ったときの保持と再準備を再現できる．Bの追跡を失ったtick 5で出力を保持し，tick 8にサンプルが戻る．明示的な再準備イベントを与えるtick 10で実測から初期化し，増分ゼロで再開する．
 
 ```sh
-uv sync --frozen
-uv run --no-sync body-integration demo --output runs/first
-uv run --no-sync body-integration inspect runs/first
+uv run --no-sync body-integration demo --config configs/experiments/tracking_recovery.yaml \
+  --output runs/tracking-recovery
+uv run --no-sync body-integration inspect runs/tracking-recovery
 ```
-
-最小例は左腕の模擬手先を使う．一つ目の試行ではAが単独で前方に動かし，二つ目ではAの前方移動とBの上方移動を等しい重みで融合する．模擬身体は送信目標に遅れて追従するため，指令と観測の違いをログで確認できる．
-
-記録した入力の再実行は，後述のdora再生データフローで行う．開ループの決定再計算とセッションログ同士の比較・解釈は，共通基盤のコマンドではなく研究用フォークの分析である．
-
-欠測からの復帰は `--config configs/experiments/tracking_recovery.yaml` で再現できる．Bの追跡を失ったtick 5で出力を保持し，tick 8にサンプルが戻る．明示的な再準備イベントを与えるtick 10で実測から初期化し，増分ゼロで再開する．
 
 ハンドの操作方法を試すには `uv run --no-sync python examples/mock_hands.py` を実行する．開閉型には開き具合を，関節型には名前付きの関節角を渡す．模擬ハンドが受け取った関節順を出力する．
 
 ## 単腕で2つの制御器を融合する
 
-[単腕の実行例](examples/single_arm.py)は，[標準の双腕構成](configs/bodies/dual_xarm7.yaml)に机を追加し，片腕だけで課題を行う．左右の腕，グリッパー，フレーム，首と頭部カメラをすべて読み込む．リポジトリルートで `uv sync --frozen --extra sim` を済ませ，次を実行する．画面なしで動作し，終了時に成否，シミュレーション時間，最終位置誤差をJSONで出力する．
+[単腕の実行例](examples/single_arm.py)は，[標準の双腕構成](configs/bodies/dual_xarm7.yaml)に机を追加し，選んだ片腕で課題を行う．下のコマンドは，画面や動画の描画なしで動く．結果のJSONには成否（`success`），シミュレーション時間，最終位置誤差が入る．成功時の終了コードは `0`，課題を達成できなかった場合は `1` である．
 
 ```sh
-uv run --frozen --no-sync python examples/single_arm.py reach
-uv run --frozen --no-sync python examples/single_arm.py pick-place --arm right_arm --fast-weight 0.5
+uv sync --locked --no-dev --python 3.12 --extra sim
+uv run --no-sync python examples/single_arm.py reach
+uv run --no-sync python examples/single_arm.py pick-place --arm right_arm --fast-weight 0.5
 ```
 
 既定は左腕（`--arm left_arm`）．`--arm right_arm` で右腕を選ぶと，到達目標と把持位置が左右反転する．配置先は両腕とも机の中央付近で共通．待機腕は初期関節指令と開いた指を維持し，両腕の重力・速度依存力を補償する．待機腕の手先が初期位置から1 mm以上動いた場合は失敗とする．
@@ -101,7 +137,7 @@ uv run --frozen --no-sync python examples/single_arm.py pick-place --arm right_a
 動画にはOpenGLとPATH上のffmpeg（libx264）が必要．出力先には未使用のファイル名を指定する．
 
 ```sh
-uv run --frozen --no-sync python examples/single_arm.py pick-place --fast-weight 0.75 \
+uv run --no-sync python examples/single_arm.py pick-place --fast-weight 0.75 \
   --trace runs/trial-75.jsonl --video runs/trial-75.mp4
 ```
 
@@ -112,7 +148,7 @@ uv run --frozen --no-sync python examples/single_arm.py pick-place --fast-weight
 ## 横付け双腕のシミュレーション
 
 ```sh
-uv sync --frozen --extra sim
+uv sync --locked --no-dev --python 3.12 --extra sim
 uv run --no-sync body-integration inspect-body configs/bodies/dual_xarm7.yaml
 uv run --no-sync body-integration demo --backend mujoco \
   --config configs/experiments/dual_xarm7_demo.yaml --output runs/dual
@@ -136,7 +172,7 @@ uv run --no-sync body-integration demo --backend mujoco \
 
 ## 実験設定スキーマ
 
-実験YAMLは `participants` を正とする．各参加者には `teleoperator`，`policy`，`source` のいずれか一つだけを割り当てる．繰り返し使う入力は `configs/experiments/experiment_compositions.yaml` の `input_profiles` に名前を付け，`input_profile` で参照できる．旧 `inputs:` キーと旧 `control:` キーは読込み時に拒否される．
+実験の参加者は `participants` で宣言し，それぞれに `teleoperator`，`policy`，`source` のいずれか一つだけを割り当てる．doraの参加者側ノードは共通メッセージ `participant_pose` を `align` に直接送る．身体の駆動は `backend`，融合は `controller`，提示は独立した `feedback` が担当する．繰り返し使う入力は `configs/experiments/experiment_compositions.yaml` の `input_profiles` に名前を付け，`input_profile` で参照できる．旧 `inputs:` キーと旧 `control:` キーは読込み時に拒否される．
 
 ```yaml
 control_condition: previous_target_10ms
@@ -180,9 +216,19 @@ episodes:
 | `recorder` | 指令と観測を同じ試行に記録し，画像と実行したノードのソースを照合可能にする |
 | `monitor` | 候補，送信結果，実測，tickの受領を購読する．`BIT_MONITOR_OUTPUT` で保存先を指定できる |
 
+まず `mock.yml` で配線を検査し，等重みの1試行を実行して記録を検査する．`dora run` はローカルのプロセス間通信と共有メモリを使う．
+
 ```sh
-uv sync --frozen --all-extras
-BIT_OUTPUT=runs/dora-mock uv run --no-sync dora run dataflows/mock.yml
+uv sync --locked --no-dev --python 3.12 --extra dora
+uv run --no-sync dora validate dataflows/mock.yml
+BIT_EPISODE=equal BIT_OUTPUT=runs/dora-mock uv run --no-sync dora run dataflows/mock.yml
+uv run --no-sync body-integration inspect runs/dora-mock
+```
+
+MuJoCoで実行・撮影する例には，`dora` に加えて `sim` と画像を描画できるOpenGL環境が必要である．同じ `.venv` で両方の依存関係を使うときは，`uv sync` に両方のextraを指定する．
+
+```sh
+uv sync --locked --no-dev --python 3.12 --extra dora --extra sim
 BIT_OUTPUT=runs/dora-dual BIT_MONITOR_OUTPUT=runs/dora-monitor.jsonl BIT_CAPTURE_EVERY=100 \
   uv run --no-sync dora run dataflows/dual_xarm7_mujoco.yml
 uv run --no-sync body-integration inspect runs/dora-dual
@@ -190,7 +236,7 @@ uv run --no-sync body-integration inspect runs/dora-dual
 
 `BIT_OUTPUT` は元ログを上書きしない保存先なので，再実行するときは毎回別の名前に変える．既存のディレクトリを指定した場合はrecorderが記録を拒否する．`BIT_EPISODE=equal` で一つの試行だけを選べる．
 
-### 公開dataflow
+### 同梱データフロー
 
 | dataflow | 内容 |
 | --- | --- |
@@ -206,7 +252,7 @@ uv run --no-sync body-integration inspect runs/dora-dual
 | `dataflows/examples/keyboard_a_scripted_mujoco.yml` | Aのkeyboard入力を有限スクリプト化したheadless検証例 |
 | `dataflows/examples/feedback_screen_mock.yml` | backend出力を独立したscreen feedbackノードへ接続する例 |
 
-最初の8件は `scripts/generate_standard_dataflows.py` から生成される．生成結果が公開YAMLと一致することは次で確認できる．
+最初の8件は `scripts/generate_standard_dataflows.py` から生成される．生成結果が同梱YAMLと一致することは次で確認できる．
 
 ```sh
 uv run --frozen --offline --no-sync python scripts/generate_standard_dataflows.py --check
