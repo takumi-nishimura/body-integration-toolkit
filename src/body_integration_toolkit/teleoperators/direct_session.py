@@ -9,6 +9,7 @@ from math import isfinite
 from pathlib import Path
 from time import monotonic_ns, sleep
 
+from .._resources import DEFAULT_MODELS
 from ..backends.sim.mujoco import MujocoBackend
 from ..bodies.assets import ensure_body_assets
 from ..capture import (
@@ -360,7 +361,7 @@ def run_keyboard(
     ex: Experiment,
     output: Path,
     *,
-    assets: Path = Path("models"),
+    assets: Path = DEFAULT_MODELS,
     max_ticks: int | None = None,
     capture_every: int | None = None,
 ) -> dict:

@@ -76,7 +76,7 @@ dev = [{ name = "pytest", specifier = ">=9.2.0" }]
 
 [[package]]
 name = "body-integration-toolkit"
-version = "0.1.0.dev0"
+version = "0.1.0"
 source = { editable = "../../" }
 dependencies = [
     { name = "numpy" },

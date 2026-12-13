@@ -1,9 +1,15 @@
 [project]
 name = "body-integration-toolkit"
-version = "0.1.0.dev0"
+version = "0.1.0"
 description = "Reproducible input fusion for shared robot and virtual bodies"
 readme = "README.md"
 requires-python = ">=3.11"
+license-files = [
+    "LICENSE.md",
+    "models/lite6/LICENSE",
+    "models/xarm7/LICENSE",
+    "models/zed_mini/LICENSE.*",
+]
 dependencies = [
     "numpy>=1.26",
     "pyyaml>=6",
@@ -26,8 +32,21 @@ dora = [
 ]
 
 [build-system]
-requires = ["uv_build>=0.13,<0.14"]
-build-backend = "uv_build"
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.sdist]
+only-include = ["README.md", "LICENSE.md", "pyproject.toml", "src", "configs", "models"]
+
+[tool.hatch.build.targets.wheel]
+only-include = ["src/body_integration_toolkit", "configs", "models"]
+exclude = ["/models/zed_mini/*.py"]
+dev-mode-dirs = ["src"]
+
+[tool.hatch.build.targets.wheel.sources]
+src = ""
+configs = "body_integration_toolkit/configs"
+models = "body_integration_toolkit/models"
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "models/zed_mini"]

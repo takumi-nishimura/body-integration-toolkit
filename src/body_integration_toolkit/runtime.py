@@ -11,6 +11,7 @@ from typing import Any
 
 import numpy as np
 
+from ._resources import DEFAULT_MODELS
 from .backends.base import raise_or_note_cleanup
 from .backends.batch import (
     control_exception_payload,
@@ -1547,7 +1548,7 @@ def run_session(
     output: Path,
     *,
     backend: str = "mock",
-    assets: Path = Path("models"),
+    assets: Path = DEFAULT_MODELS,
     view: bool = False,
     mode: str | None = None,
     transport: str = "direct",

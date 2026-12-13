@@ -14,12 +14,11 @@ from importlib import metadata
 from pathlib import Path
 from typing import cast
 
+from ._resources import CHECKOUT, PACKAGE_DIR
 from .bodies.assets import BodyAssets, ensure_body_assets
 from .participants import participant_for_port
 from .scenario import Experiment
 
-PACKAGE = Path(__file__).resolve().parent
-CHECKOUT = PACKAGE.parents[1]
 _GENERATORS = {
     "keyboard": "keyboard_pose_input",
     "participant": "participant_keyboard_stream",
@@ -69,6 +68,8 @@ _WORKFLOW_NODE_IMPLEMENTATION_FILES = {
 
 def workflow_node_content_identities() -> dict[str, str]:
     """Map exact repository node content digests to implementation identities."""
+    if CHECKOUT is None:
+        return {}
     identities = {}
     for filename, implementation in _WORKFLOW_NODE_IMPLEMENTATION_FILES.items():
         path = CHECKOUT / "nodes" / filename
@@ -632,21 +633,23 @@ def make_manifest(
     dataflow: Path | DataflowCapture | None,
 ) -> dict:
     code = {
-        p.relative_to(PACKAGE).as_posix(): _file_digest(p)
-        for p in sorted(PACKAGE.rglob("*.py"))
+        p.relative_to(PACKAGE_DIR).as_posix(): _file_digest(p)
+        for p in sorted(PACKAGE_DIR.rglob("*.py"))
     }
     source = {"sha256": _digest(code), "files": code, "commit": None, "dirty": None}
-    try:
-        commit = subprocess.check_output(
-            ["git", "-C", str(CHECKOUT), "rev-parse", "HEAD"], stderr=subprocess.DEVNULL
-        )
-        status = subprocess.check_output(
-            ["git", "-C", str(CHECKOUT), "status", "--porcelain"],
-            stderr=subprocess.DEVNULL,
-        )
-        source.update(commit=commit.decode().strip(), dirty=bool(status.strip()))
-    except (OSError, subprocess.CalledProcessError):
-        pass
+    if CHECKOUT is not None and (CHECKOUT / ".git").exists():
+        try:
+            commit = subprocess.check_output(
+                ["git", "-C", str(CHECKOUT), "rev-parse", "HEAD"],
+                stderr=subprocess.DEVNULL,
+            )
+            status = subprocess.check_output(
+                ["git", "-C", str(CHECKOUT), "status", "--porcelain"],
+                stderr=subprocess.DEVNULL,
+            )
+            source.update(commit=commit.decode().strip(), dirty=bool(status.strip()))
+        except (OSError, subprocess.CalledProcessError):
+            pass
     profiles = ex.input_profiles
     participants = {who for episode in episodes for who in episode["weights"]}
 
@@ -667,7 +670,7 @@ def make_manifest(
             packages.extend(["glfw", "pillow"])
     if transport == "dora":
         packages.extend(["dora-rs", "dora-rs-cli", "pyarrow"])
-    lock = CHECKOUT / "uv.lock"
+    lock = CHECKOUT / "uv.lock" if CHECKOUT is not None else None
     model_assets = {}
     camera_assets = {}
     if backend == "mujoco":
@@ -733,7 +736,9 @@ def make_manifest(
         "code": source,
         "python": platform.python_version(),
         "packages": {name: metadata.version(name) for name in packages},
-        "lock_sha256": _file_digest(lock) if lock.is_file() else None,
+        "lock_sha256": _file_digest(lock)
+        if lock is not None and lock.is_file()
+        else None,
         "clock_id": clock,
         "clock_epoch": 0,
         "clock_mapping": {

@@ -12,7 +12,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from ..provenance import CHECKOUT
+from .._resources import CHECKOUT, PACKAGE_DIR
 from ..runtime import backend_lifecycle
 from ..scenario import Experiment
 from ..transport import arrow_packet
@@ -87,13 +87,13 @@ def run_controller_node(
 ) -> None:
     """Run one dora controller node until the aligned input stream completes.
 
-    BIT_CONFIG is resolved against root, which defaults to the repository checkout.
+    BIT_CONFIG is resolved against root, which defaults to the standard config bundle's root.
     The controller type and reference mode are validated before the dora node is
     created. Every emitted record, decision, body request and control receipt
     carries controller_producer; every body result must carry backend_producer.
     """
     validate_producers(controller_producer, backend_producer)
-    base = CHECKOUT if root is None else Path(root)
+    base = (CHECKOUT or PACKAGE_DIR) if root is None else Path(root)
     ex = Experiment.load(base / os.environ["BIT_CONFIG"])
     episodes = ex.select(os.environ.get("BIT_EPISODE"))
     config = ControllerConfig.from_control(

@@ -11,13 +11,19 @@ from uuid import uuid4
 
 import yaml
 
+from ._resources import DEFAULT_MODELS, config_path
 from .bodies.configuration import load_body
 from .scenario import Experiment, packets
 
 
 def _backend_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--backend", choices=("mock", "mujoco"), default="mock")
-    parser.add_argument("--assets", type=Path, default=Path("models"))
+    parser.add_argument(
+        "--assets",
+        type=Path,
+        default=DEFAULT_MODELS,
+        help="Override the standard model bundle",
+    )
     parser.add_argument(
         "--view", action="store_true", help="Display the live MuJoCo scene"
     )
@@ -33,7 +39,7 @@ def _start_macos_viewer() -> None:
     launcher = Path(sysconfig.get_path("scripts")) / "mjpython"
     if not launcher.is_file():
         raise ValueError(
-            "Install the simulation environment with uv sync --frozen --extra sim"
+            "Install body-integration-toolkit with the sim extra to use the viewer"
         )
     env = os.environ.copy()
     libdir = sysconfig.get_config_var("LIBDIR")
@@ -77,7 +83,12 @@ def main() -> int:
     keyboard.add_argument(
         "--config", type=Path, default=Path("configs/experiments/keyboard_dual.yaml")
     )
-    keyboard.add_argument("--assets", type=Path, default=Path("models"))
+    keyboard.add_argument(
+        "--assets",
+        type=Path,
+        default=DEFAULT_MODELS,
+        help="Override the standard model bundle",
+    )
     keyboard.add_argument(
         "--output",
         type=Path,
@@ -115,7 +126,7 @@ def main() -> int:
             output = args.output or Path("runs") / f"keyboard-{uuid4().hex[:12]}"
             print(f"Keyboard session: {output.resolve()}", file=sys.stderr, flush=True)
             result = run_keyboard(
-                Experiment.load(args.config),
+                Experiment.load(config_path(args.config)),
                 output,
                 assets=args.assets,
                 max_ticks=args.ticks,
@@ -124,7 +135,7 @@ def main() -> int:
         elif args.operation == "demo":
             from .runtime import run_session
 
-            ex = Experiment.load(args.config)
+            ex = Experiment.load(config_path(args.config))
             if ex.input_source != "synthetic":
                 raise ValueError(
                     "Use body-integration keyboard for a keyboard experiment"
@@ -142,7 +153,7 @@ def main() -> int:
                 capture_every=args.capture_every,
             )
         elif args.operation == "inspect-body":
-            result = asdict(load_body(args.body))
+            result = asdict(load_body(config_path(args.body)))
         elif args.operation == "inspect":
             from .inspection import inspect_session
 

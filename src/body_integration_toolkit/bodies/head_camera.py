@@ -13,6 +13,7 @@ from math import isclose, isfinite
 from numbers import Integral, Real
 from pathlib import Path
 
+from .._resources import DEFAULT_MODELS
 from .fixed_neck_pose import HEAD_CAMERA_POSITION, PITCH_DOWN_DEG
 
 # MuJoCo hides this group by default. The external view enables it for the
@@ -80,4 +81,4 @@ class HeadCameraRig:
             bundled = base / relative
             if bundled.is_file():
                 return bundled
-        return Path(__file__).resolve().parents[3] / "models" / relative
+        return DEFAULT_MODELS / relative
