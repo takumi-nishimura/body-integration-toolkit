@@ -57,6 +57,30 @@ def run_flow(flow: Path, env, timeout=90):
     )
 
 
+def offscreen_renderer_unavailable_reason() -> str | None:
+    try:
+        mujoco = pytest.importorskip("mujoco")
+        renderer = mujoco.Renderer(
+            mujoco.MjModel.from_xml_string("<mujoco/>"), height=1, width=1
+        )
+    except Exception as exc:  # noqa: BLE001
+        return f"offscreen OpenGL is unavailable: {exc}"
+    renderer.close()
+    return None
+
+
+def test_offscreen_renderer_probe_reports_creation_failures(monkeypatch):
+    import mujoco
+
+    def broken_renderer(*args, **kwargs):
+        raise RuntimeError("CGLError: invalid pixel format")
+
+    monkeypatch.setattr(mujoco, "Renderer", broken_renderer)
+    reason = offscreen_renderer_unavailable_reason()
+    assert reason is not None
+    assert "invalid pixel format" in reason
+
+
 @pytest.mark.parametrize("flow", FLOWS)
 def test_workflow_dataflows_validate(flow):
     result = subprocess.run(
@@ -501,6 +525,9 @@ def test_recorder_open_failure_prevents_enable_and_any_send(tmp_path):
 
 
 def test_mujoco_dora_run_seals_shutdown_and_camera_evidence(tmp_path):
+    unavailable = offscreen_renderer_unavailable_reason()
+    if unavailable is not None:
+        pytest.skip(unavailable)
     config = write_short_dual_config(tmp_path)
     flow = replacement_flow(
         tmp_path, base="dataflows/dual_xarm7_mujoco.yml", config=config
